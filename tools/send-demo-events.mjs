@@ -1,11 +1,28 @@
 // 目視確認用: 名簿の全員(同じ席に2人・名簿外の種類を含む)が登場する一連の動きを、間隔を空けてオフィスへ送る。
 // 使い方: node tools/send-demo-events.mjs [--keep]
 //   --keep  最後の「社長に報告」(stop)を送らず、作業中の様子を残す
+//   --scenario rush  台本 demo/scenario-rush.json(出社ラッシュ)を1周送る(既定の動きは変わらない)
 //   OFFICE_PORT / DEMO_INTERVAL_MS(既定 1000)で送り先と間隔を変えられる
 const port = process.env.OFFICE_PORT ?? 4317;
 const url = `http://127.0.0.1:${port}/event`;
 const gap = Number(process.env.DEMO_INTERVAL_MS ?? 1000);
 const keep = process.argv.includes('--keep');
+
+const scenarioName = process.argv.includes('--scenario') ? process.argv[process.argv.indexOf('--scenario') + 1] : null;
+if (scenarioName) {
+  if (scenarioName !== 'rush') { console.error('--scenario に指定できるのは rush です'); process.exit(1); }
+  const { loadScenario, replay } = await import('../lib/demo-replay.mjs');
+  const file = new URL('../demo/scenario-rush.json', import.meta.url);
+  const speed = Number(process.env.DEMO_SPEED ?? 1);
+  await replay(loadScenario(file), {
+    speed,
+    send: async (ev) => {
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(ev) });
+      console.log(ev.kind.padEnd(14), res.status, ev.title ?? ev.text);
+    },
+  });
+  process.exit(0);
+}
 
 const sub = (agentId, agentType) => ({ agentId, agentType });
 const steps = [

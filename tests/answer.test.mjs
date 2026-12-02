@@ -7,7 +7,11 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { startTestServer, openSse, raw } from './helpers.mjs';
+import { startTestServer, openSse as openSseStd, raw as rawStd, OWN } from './helpers.mjs';
+// 中身(本文・名前)の動きを確かめるテストは「自分用の表示」で読む。標準の表示(許可リスト)は allowlist-view.test.mjs と leak-* で確かめる
+const openSse = (s, o = {}) => openSseStd(s, { ...o, headers: { ...OWN, ...(o.headers ?? {}) } });
+const raw = (port, p, o = {}) => rawStd(port, p, { ...o, headers: { ...OWN, ...(o.headers ?? {}) } });
+
 
 // 遠隔(スマホ)の口は既定で無効。このファイルは遠隔の動作も確かめるので有効(OFFICE_REMOTE=1)にする
 process.env.OFFICE_REMOTE = '1';
@@ -100,7 +104,7 @@ test('既読: /answer-read で new -> read、未知の id は404、不正は400�
   } finally { await s.close(); }
 });
 
-test('遠隔: /answer-read は合言葉があっても403、snapshot には answers が載る(指示本文と同じ扱い)', async () => {
+test('遠隔: /answer-read は合言葉があっても403、snapshot には answers を載せない(本文を出さない)', async () => {
   const s = await startTestServer({ port: 0, allowedRoot: dir });
   try {
     assert.equal(await s.enableRemote({ host: '127.0.0.1', token: TOKEN, port: 0 }), true);
@@ -120,7 +124,6 @@ test('遠隔: /answer-read は合言葉があっても403、snapshot には answ
       });
       rq.on('error', (e) => (e.code === 'ECONNRESET' ? null : reject(e)));
     });
-    assert.equal(snap.answers.length, 1);
-    assert.equal(snap.answers[0].answer, 'a');
+    assert.equal(snap.answers.length, 0); // 遠隔(スマホ)には質問・回答の本文を出さない
   } finally { await s.close(); }
 });

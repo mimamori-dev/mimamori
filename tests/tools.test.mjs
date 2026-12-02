@@ -15,7 +15,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'office-tools-'));
 after(() => fs.rmSync(base, { recursive: true, force: true }));
 const tmp = (name) => fs.mkdtempSync(path.join(base, `${name}-`));
-const run = (script, args, input) => spawnSync(process.execPath, [path.join(root, script), ...args], { input, encoding: 'utf8' });
+const run = (script, args, input) => spawnSync(process.execPath, [path.join(root, script), ...args], { input, encoding: 'utf8', timeout: 20000 });
 
 test('install-hooks: 既存の hook を壊さず追加し、2回目は重複させない', () => {
   const cmd = hookCommand();

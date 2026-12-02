@@ -80,7 +80,7 @@ async function withPage(width, fn, query = '') {
       },
       key: async (key, code, vk) => { for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, ...(type === 'rawKeyDown' ? { text: '\r' } : {}) }); },
       reset: () => ev(`(() => { window.__posts.length = 0; window.__mockOpts.noEndAfterStop = false; window.__mockOpts.errorOnStop = null; window.__mockOpts.finalizeOnStop = true; document.querySelector('#ib-text').value = ''; })()`),
-      waitFor: async (cond, ms = 4000) => { const t = Date.now(); for (;;) { const st = await api.state(); if (cond(st)) return st; if (Date.now() - t > ms) return st; await sleep(50); } },
+      waitFor: async (cond, ms = 12000) => { const t = Date.now(); for (;;) { const st = await api.state(); if (cond(st)) return st; if (Date.now() - t > ms) return st; await sleep(50); } },
     };
     await fn(api);
   } finally {

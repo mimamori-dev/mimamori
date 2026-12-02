@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "ts": 1768446000000,
+  "company": "みまもり商事(架空)",
+  "bar": {
+    "tokensTotal": 640000, "tokensIn": 520000, "tokensOut": 120000, "usd": 4.2, "jpy": 630,
+    "quota": { "fiveHour": { "pct": 23, "resetsAt": null }, "sevenDay": null },
+    "activeFloors": 3, "floorCount": 3, "waitingCount": 1, "staffTotal": 8
+  },
+  "floors": [
+    { "key": "demo-2", "name": "第2開発部", "staff": 2, "status": "waiting", "alert": "waiting", "alertCount": 1, "idleSec": 12 },
+    { "key": "demo-1", "name": "第1開発部", "staff": 4, "status": "working", "alert": null, "alertCount": 0, "idleSec": 1 },
+    { "key": "demo-3", "name": "第3開発部", "staff": 2, "status": "working", "alert": null, "alertCount": 0, "idleSec": 3 }
+  ]
+}

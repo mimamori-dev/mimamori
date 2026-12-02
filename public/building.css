@@ -1,0 +1,353 @@
+/* ビルの絵(夜空にそびえるビル)・上の帯・スマホのフロアリスト・エレベーターの演出(ビルの画面担当)。WebGL は使わず、SVG と CSS だけ */
+:root {
+  --bar-h: 44px;
+  --st-working: #3fae6a;
+  --st-waiting: #e8b020;
+  --st-error: #d9453b;
+  --st-idle: #3a3a4a;
+  /* 夜の街の色 */
+  --night-top: #070b24;
+  --night-mid: #141a47;
+  --night-low: #33285e;
+  --facade: #46538a;
+  --facade-edge: #5a6aa0;
+  --slab: #7585b8;
+  --lamp: #ffd27a;       /* 灯った窓(ナトリウム灯の色) */
+  --lamp-wait: #ffb43c;
+  --lamp-err: #ff7a66;
+  --glass-off: #121633;
+  --neon: #8ef5e4;
+}
+/* ビルの画面では、今のオフィスの部品(body の直下)を全部隠す。入るまで 3D も通信も作らない */
+/* 日報カード(.rc-modal)は body の直下に足されるので、隠す対象から外す */
+body.view-building > *:not(#building-root):not(script):not(.rc-modal) { display: none !important; }
+body.view-building #back-building { display: none; }
+body.view-floor #building-view { display: none; }
+body.view-building { background: var(--night-top); }
+/* フロアに入っているときも上の帯を出し、今のオフィスの部品は帯の下から始める。
+   下げ幅(--attn-h)は style.css の :root.in-floor に任せる(確認待ちの赤い帯があれば、その分も足す)。
+   body で上書きすると赤い帯の分が消え、判断待ちのカードの上端が帯に隠れていた */
+body.view-floor .attn { top: var(--bar-h); }
+/* デモの帯(.rc-demo)も上の帯の下に出す(帯の裏に隠れて読めなかった) */
+body.view-floor .rc-demo { top: var(--bar-h); }
+
+.building-bar {
+  position: fixed; z-index: 70; top: 0; left: 0; right: 0; height: var(--bar-h);
+  display: flex; align-items: center; gap: 10px; padding: 0 12px; box-sizing: border-box;
+  background: rgba(14, 16, 44, 0.92); color: #f2f0fb; font-size: 13px;
+  border-bottom: 1px solid rgba(142, 245, 228, 0.18);
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.35);
+}
+.bb-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 18px; overflow: hidden; white-space: nowrap; }
+.bb-company { font-size: 14px; letter-spacing: 0.02em; }
+.bb-stat { display: flex; align-items: baseline; gap: 6px; flex: none; }
+.bb-l { font-size: 11px; opacity: 0.7; }
+.bb-v { font-variant-numeric: tabular-nums; font-size: 14px; }
+.bb-quota { align-items: center; }
+.bb-meter { width: 56px; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.18); overflow: hidden; }
+.bb-meter i { display: block; height: 100%; background: #7fd4a0; }
+.bb-quota.hot .bb-meter i { background: #f0884a; }
+.bb-alert .bb-v { color: #ffd45a; }
+.bb-tools { display: flex; align-items: center; gap: 6px; flex: none; }
+.bb-conn { font-size: 11px; opacity: 0.8; }
+.building-bar button { font: inherit; font-size: 12px; color: #f2f0fb; background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.26); border-radius: 12px; padding: 4px 11px; min-height: 28px; cursor: pointer; }
+.building-bar button:hover { background: rgba(255, 255, 255, 0.2); }
+.building-bar button:disabled { opacity: 0.5; cursor: default; }
+.bb-back { font-weight: bold; }
+/* PC でも幅が狭いとき(1280px 前後・800px 前後)は、右端の 稼働中・確認待ち が切れないよう、飾りから順に省く */
+@media (min-width: 761px) and (max-width: 1360px) {
+  .bb-main { gap: 12px; }
+  .bb-meter { display: none; }
+  body.view-floor .bb-active { display: none; } /* フロアの中では「戻る」ボタンの分が要るため、ビル全体の稼働フロア数は省く */
+}
+@media (min-width: 761px) and (max-width: 1060px) {
+  body.view-floor .bb-money { display: none; } /* 金額は左の欄に出ている */
+}
+@media (min-width: 761px) and (max-width: 1060px) {
+  .bb-co { display: none; } /* 社名は屋上の看板とフロアの中の見出しに出ている */
+  .bb-money .bb-l, .bb-active .bb-l { display: none; } /* 「トークン」は残す(数字の意味が分からなくなるため)。金額は「約」と円、フロア数は「3 / 3 フロア」で読める */
+  .bb-main { gap: 8px; }
+  .bb-stat { gap: 4px; }
+  .bb-l { font-size: 10px; }
+  .building-bar { gap: 6px; padding: 0 8px; }
+  .building-bar button { padding: 4px 7px; font-size: 11px; }
+}
+
+/* ---- ビルの絵 ---- */
+.building-view {
+  position: fixed; inset: var(--bar-h) 0 0 0; overflow-y: auto; overflow-x: hidden; box-sizing: border-box;
+  background: linear-gradient(180deg, var(--night-top) 0%, var(--night-mid) 55%, var(--night-low) 100%);
+  transition: transform 0.35s ease-in, opacity 0.35s ease-in;
+  --fh: 96px;
+}
+.building-view.zooming { transform: scale(2.6); opacity: 0; }
+.sky { position: absolute; inset: 0; pointer-events: none; overflow: hidden; min-height: var(--scene-h, 100%); }
+/* 星は決まった位置の点(背景の模様)。ゆっくりまたたく */
+.sky-stars { position: absolute; inset: 0 0 30% 0; opacity: 0.85; background-repeat: repeat;
+  background-image:
+    radial-gradient(1.2px 1.2px at 12px 18px, #fff 98%, transparent),
+    radial-gradient(1px 1px at 74px 62px, #cfe0ff 98%, transparent),
+    radial-gradient(1.4px 1.4px at 150px 30px, #fff 98%, transparent),
+    radial-gradient(1px 1px at 210px 96px, #fff6d8 98%, transparent),
+    radial-gradient(1px 1px at 38px 128px, #fff 98%, transparent),
+    radial-gradient(1.2px 1.2px at 118px 150px, #dfe8ff 98%, transparent);
+  background-size: 240px 180px; }
+.sky-stars2 { background-size: 330px 260px; background-position: 90px 40px; opacity: 0.5; animation: twinkle 5.5s ease-in-out infinite alternate; }
+@keyframes twinkle { from { opacity: 0.15; } to { opacity: 0.7; } }
+.sky-moon { position: absolute; top: 7%; right: 11%; width: 64px; height: 64px; border-radius: 50%;
+  background: radial-gradient(circle at 36% 34%, #fffbe8 0 30%, #f3e8c0 62%, #d9cc9e 100%);
+  box-shadow: 0 0 40px 10px rgba(255, 244, 200, 0.22), 0 0 120px 40px rgba(170, 180, 255, 0.10); }
+.sky-city { position: absolute; left: 0; right: 0; bottom: 34px; width: 100%; height: 26%; }
+.city-b { fill: #1a1c40; }
+.city-w { fill: #8a83b8; opacity: 0.55; }
+
+.bld-scene { position: relative; min-height: var(--scene-h, 100%); box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding: 20px 0 0; }
+.bld { position: relative; z-index: 1; width: min(820px, 92vw); display: flex; flex-direction: column; align-items: stretch; }
+.bld-empty { margin: 24px; color: #cfc8e2; text-align: center; }
+
+/* 屋上の看板(社名)。ここだけネオンで光らせる */
+.bld-sign { align-self: center; position: relative; margin-bottom: 10px; padding: 8px 26px 9px; max-width: 86%;
+  background: #0d1030; border: 2px solid var(--neon); border-radius: 6px; text-align: center;
+  box-shadow: 0 0 10px rgba(142, 245, 228, 0.55), inset 0 0 12px rgba(142, 245, 228, 0.25); }
+.bld-sign::before, .bld-sign::after { content: ""; position: absolute; bottom: -12px; width: 4px; height: 10px; background: #59628f; }
+.bld-sign::before { left: 22%; } .bld-sign::after { right: 22%; }
+.bld-sign-name { display: block; font-family: "Hiragino Sans", "Yu Gothic UI", "Meiryo", system-ui, sans-serif; font-size: clamp(17px, 2.6vw, 26px); font-weight: 800; letter-spacing: 0.12em; color: #eafffb;
+  text-shadow: 0 0 6px var(--neon), 0 0 16px rgba(142, 245, 228, 0.7); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bld-roof { position: relative; height: 30px; margin: 0 4%; }
+.bld-roofgear { position: absolute; inset: 0; width: 100%; height: 100%; }
+.rg-tank { fill: #3a4470; } .rg-leg, .rg-mast { fill: #59628f; }
+.rg-lamp { fill: #ff4b4b; animation: lamp 2.4s steps(1) infinite; }
+@keyframes lamp { 0%, 60% { opacity: 1; } 61%, 100% { opacity: 0.2; } }
+
+.bld-rows { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 6px 10px; background: var(--facade-edge);
+  border-top: 8px solid var(--slab); border-radius: 3px 3px 0 0; box-shadow: 0 0 0 1px #1a2040, 0 20px 60px rgba(0, 0, 0, 0.45); }
+
+/* 1フロア = 1段。左に階の札、右に窓の並び */
+.floor {
+  position: relative; display: grid; grid-template-columns: minmax(130px, 30%) 1fr 30px; align-items: stretch; gap: 10px;
+  height: var(--fh); width: 100%; padding: 8px 10px; box-sizing: border-box; text-align: left; font: inherit; color: #f2f0fb; cursor: pointer;
+  background: var(--facade); border: 2px solid transparent; border-radius: 3px;
+  transition: background-color 0.4s, border-color 0.4s;
+}
+.floor:hover { background: #55639c; }
+.floor:focus-visible { outline: 3px solid #fff; outline-offset: 1px; }
+.fl-plate { display: flex; flex-direction: column; justify-content: center; gap: 3px; min-width: 0; padding-left: 10px; border-left: 4px solid var(--c, #6a6a7e); }
+.fl-num { font-size: 11px; font-weight: bold; letter-spacing: 0.08em; color: #dde2f6; }
+.fl-name { font-weight: bold; font-size: 18px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fl-staff { font-size: 13px; opacity: 0.9; font-variant-numeric: tabular-nums; }
+.fl-state { font-size: 12px; font-weight: bold; padding: 1px 9px; border-radius: 10px; background: var(--c, #666); color: #14121e; }
+.fl-folder { font-size: 11px; opacity: 0.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 窓。働いている担当の数だけ明かりが点き、中に人の影が見える */
+.fl-wins { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; align-items: stretch; padding: 2px 0; }
+.win { position: relative; display: block; border-radius: 2px; overflow: hidden;
+  background: linear-gradient(135deg, #1d2350 0%, var(--glass-off) 55%, #0d1029 100%); box-shadow: inset 0 0 0 2px #1a2042; }
+.win::before { content: ""; position: absolute; inset: 0; background: linear-gradient(120deg, transparent 30%, rgba(160, 180, 255, 0.10) 42%, transparent 54%); } /* 消えた窓に映る夜空 */
+.win.on { background: radial-gradient(ellipse at 50% 20%, #fff6d6 0%, var(--wl, var(--lamp)) 60%, color-mix(in srgb, var(--wl, var(--lamp)) 75%, #000) 100%);
+  box-shadow: inset 0 0 0 2px #1a2042, 0 0 14px color-mix(in srgb, var(--wl, var(--lamp)) 55%, transparent); }
+.win.on::before { background: none; }
+/* 人の影(頭と肩) */
+.win.on::after { content: ""; position: absolute; left: 50%; bottom: 0; width: 46%; max-width: 22px; aspect-ratio: 1 / 1.25; transform: translateX(-50%);
+  background: radial-gradient(circle at 50% 26%, rgba(40, 30, 60, 0.75) 0 22%, transparent 23%), radial-gradient(ellipse at 50% 100%, rgba(40, 30, 60, 0.75) 0 48%, transparent 49%); }
+.st-waiting .win.on { --wl: var(--lamp-wait); }
+.st-error .win.on { --wl: var(--lamp-err); }
+
+.st-working { --c: var(--st-working); }
+.st-waiting { --c: var(--st-waiting); }
+.st-error { --c: var(--st-error); }
+.st-idle { --c: #6a6a7e; }
+/* 休みのフロアは電気を消して暗くする(「休み」の文字は読める濃さ) */
+.floor.st-idle { background: #1f2644; color: #b9bad4; }
+.st-idle .fl-state { background: #8e8ba6; }
+.st-idle .fl-num { color: #7f86a8; }
+
+/* 呼び出し(確認待ち・承認待ち・エラー)は並び替えず、光・呼び鈴・吹き出しで知らせる */
+.fl-bell { align-self: center; width: 26px; height: 26px; fill: #ffd45a; visibility: hidden; transform-origin: 50% 8%; filter: drop-shadow(0 0 6px rgba(255, 212, 90, 0.7)); }
+.fl-bubble { display: none; position: absolute; z-index: 2; right: 10px; top: -14px; padding: 2px 10px; font-size: 12px; font-weight: bold; color: #14121e; background: #fff; border-radius: 10px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4); white-space: nowrap; }
+.fl-bubble::after { content: ""; position: absolute; right: 14px; bottom: -5px; border: 5px solid transparent; border-top-color: #fff; border-bottom: 0; }
+.floor[class*="al-"] { border-color: var(--c); animation: callglow 1.8s ease-in-out infinite; }
+.floor[class*="al-"] .fl-bell { visibility: visible; animation: bell 1.1s ease-in-out infinite; }
+.floor[class*="al-"] .fl-bubble { display: block; animation: bubble 1.6s ease-in-out infinite; }
+@keyframes callglow { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 50% { box-shadow: 0 0 18px 2px color-mix(in srgb, var(--c) 70%, transparent); } }
+@keyframes bell { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(16deg); } 75% { transform: rotate(-16deg); } }
+@keyframes bubble { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+
+/* たたんだ休みのフロア: 場所はそのまま、細い段にする */
+.floor.fl-compact { height: 28px; padding: 3px 10px; grid-template-columns: minmax(130px, 30%) 1fr 30px; }
+.fl-compact .fl-folder { display: none; }
+.fl-compact .fl-plate { flex-direction: row; align-items: center; justify-content: flex-start; gap: 6px; border-left-width: 3px; white-space: nowrap; }
+.fl-compact .fl-name { font-size: 12px; line-height: 1.1; font-weight: normal; overflow: hidden; text-overflow: ellipsis; }
+.fl-compact .fl-num { font-size: 10px; flex: none; }
+.fl-compact .fl-meta { display: flex; flex: none; align-items: center; gap: 5px; }
+.fl-compact .fl-staff { font-size: 10.5px; }
+.fl-compact .fl-state { font-size: 10px; padding: 0 5px; line-height: 1.3; }
+.fl-compact .fl-wins { padding: 2px 0; gap: 6px; }
+
+/* 1階の入口と道路 */
+.bld-lobby { height: 46px; display: flex; justify-content: center; gap: 3px; align-items: flex-end; background: #232b4c; border-top: 6px solid var(--slab); box-shadow: 0 0 0 1px #1a2040; }
+.lobby-door { display: block; width: 34px; height: 38px; background: linear-gradient(180deg, #ffe7a6, #f2b85a); box-shadow: 0 0 20px rgba(255, 200, 110, 0.55); }
+.bld-street { position: relative; z-index: 1; width: 100%; height: 34px; flex: none;
+  background: linear-gradient(180deg, #2d2f4c 0 8px, #15172c 8px), #15172c; }
+.bld-street::after { content: ""; position: absolute; left: 0; right: 0; top: 20px; height: 2px; background: repeating-linear-gradient(90deg, #6a6c90 0 26px, transparent 26px 52px); opacity: 0.6; }
+.bld-foldbar { display: flex; justify-content: center; margin-bottom: 8px; }
+.bld-foldbar:empty { display: none; }
+.fold { padding: 7px 14px; font: inherit; font-size: 13px; color: #dfe3ff; background: #232849; border: 1px dashed #6d74a8; border-radius: 6px; cursor: pointer; min-height: 36px; }
+.fold:hover, .fold:focus-visible { border-color: #fff; outline: none; }
+
+/* ---- エレベーターの演出(フロアの3Dを読み込む間) ---- */
+.lift { position: fixed; z-index: 65; inset: var(--bar-h) 0 0 0; display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(ellipse at 50% 40%, #1d2453 0%, #080b22 75%); color: #f2f0fb; transition: opacity 0.45s ease; }
+.lift[hidden] { display: none; }
+.lift.leaving { opacity: 0; pointer-events: none; }
+.lift-box { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.lift-ind { min-width: 92px; padding: 4px 14px; text-align: center; font-size: 26px; font-weight: 800; letter-spacing: 0.06em; color: #ffb43c; background: #120c06; border: 2px solid #5b4a2a; border-radius: 6px; text-shadow: 0 0 10px rgba(255, 180, 60, 0.8); font-variant-numeric: tabular-nums; }
+.lift-ind::before { content: "▲ "; font-size: 0.7em; vertical-align: 0.12em; }
+.lift-doors { position: relative; display: flex; width: 168px; height: 200px; overflow: hidden; border: 6px solid #59628f; border-bottom-width: 10px; border-radius: 4px 4px 0 0; background: #ffe7a6; box-shadow: 0 0 40px rgba(255, 200, 110, 0.25); }
+.lift-door { flex: 1; background: linear-gradient(90deg, #8c95bf, #b9c0de 50%, #8c95bf); transition: transform 0.45s ease; }
+.lift-door + .lift-door { border-left: 2px solid #4a527a; }
+.lift.leaving .lift-door:first-child { transform: translateX(-100%); }
+.lift.leaving .lift-door:last-child { transform: translateX(100%); }
+.lift-text { margin: 0; font-size: 16px; font-weight: bold; }
+.lift-name { margin: 0; font-size: 13px; opacity: 0.8; }
+
+/* ---- 設定欄 ---- */
+.building-settings { position: fixed; z-index: 80; top: calc(var(--bar-h) + 10px); right: 12px; width: min(420px, calc(100vw - 24px)); max-height: calc(100vh - var(--bar-h) - 24px); overflow-y: auto; padding: 12px 16px; box-sizing: border-box; background: #fff; color: #3a3450; }
+.building-settings[hidden] { display: none; }
+.bs-head { display: flex; align-items: center; justify-content: space-between; }
+.building-settings h2, .building-settings h3 { margin: 0; font-size: 15px; }
+.building-settings h3 { margin-top: 12px; font-size: 13px; }
+.bs-row { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; margin-top: 8px; }
+.bs-label { grid-column: 1 / -1; font-size: 12px; font-weight: bold; }
+.bs-input { min-width: 0; font: inherit; font-size: 14px; padding: 5px 8px; border: 1.5px solid #cfc6e0; border-radius: 8px; }
+.bs-save, .bs-close { font: inherit; font-size: 12px; padding: 4px 12px; border: 1.5px solid #9a7fe0; background: #f6f2ff; border-radius: 12px; cursor: pointer; }
+.bs-msg { grid-column: 1 / -1; font-size: 12px; color: #4a4458; min-height: 1em; }
+.bs-notice { grid-column: 1 / -1; margin: 0; line-height: 1.45; font-size: 11px; color: #8a5a10; }
+.bs-load { font-size: 13px; }
+
+/* 裏のタブでは CSS アニメーションも止める(描画は app.js が止める) */
+.tab-hidden *, .tab-hidden *::before, .tab-hidden *::after { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) {
+  .floor[class*="al-"], .floor[class*="al-"] .fl-bell, .floor[class*="al-"] .fl-bubble, .sky-stars2, .rg-lamp { animation: none; }
+  .building-view, .lift, .lift-door { transition: none; }
+}
+
+/* スマホ(760px 以下)も同じビルの絵を縮めて出す。縦リスト(.bld-list)にする。フロア数に関わらず。3D は使わない */
+@media (max-width: 760px) {
+  body.view-building { display: block; }
+  .building-bar { position: sticky; height: auto; min-height: var(--bar-h); flex-wrap: wrap; padding: 6px 10px; gap: 4px 8px; }
+  .bb-main { flex: 1 1 100%; flex-wrap: wrap; white-space: normal; gap: 4px 14px; order: 3; }
+  .bb-tools { margin-left: auto; }
+  .bb-back { order: 0; }
+  .building-view { position: relative; inset: auto; overflow: hidden; }
+  .building-view.zooming { transform: none; opacity: 1; }
+  .bld-scene { padding: 14px 0 0; }
+  .bld { width: calc(100% - 20px); }
+  .sky-moon { width: 40px; height: 40px; top: 5%; right: 8%; }
+  .bld-sign { padding: 6px 16px 7px; }
+  .bld-roof { height: 22px; }
+  .bld-rows { padding: 5px 6px; }
+  .floor { grid-template-columns: 38% 1fr; gap: 8px; padding: 6px 8px; }
+  .fl-bell { position: absolute; right: 6px; top: 4px; width: 18px; height: 18px; }
+  .fl-plate { padding-left: 7px; }
+  .fl-name { font-size: 14px; }
+  .fl-staff { font-size: 12px; }
+  .fl-state { font-size: 11px; padding: 0 7px; }
+  .fl-wins { grid-template-columns: repeat(4, 1fr); grid-auto-rows: 1fr; gap: 4px; }
+  .floor.fl-compact { grid-template-columns: 38% 1fr; }
+  .fl-compact .fl-wins { grid-template-columns: repeat(8, 1fr); }
+  .fl-bubble { right: 6px; }
+  .bld-lobby { height: 36px; }
+  .lobby-door { width: 26px; height: 30px; }
+  .fold { min-height: 44px; }
+  /* スマホ: 縦リスト。並びはビルと同じ(上の階が上) */
+  .bld-list .sky-city, .bld-list .sky-moon, .bld-list .bld-roof, .bld-list .bld-lobby { display: none; }
+  .bld-list .bld-rows { background: none; border: 0; box-shadow: none; padding: 0; gap: 8px; }
+  .bld-list .floor { height: auto; min-height: 56px; grid-template-columns: 1fr; padding: 12px; border-radius: 6px; }
+  .bld-list .fl-wins { display: none; }
+  .bld-list .floor.fl-compact { min-height: 44px; }
+  .bld-list .fl-compact .fl-meta { display: flex; }
+  body.view-floor .building-bar { position: sticky; top: 0; }
+  /* フロアの中では帯を1行(戻る・日報など)にする。ビル全体の数字が2〜3行に折り返し、画面の上の約94pxを常に覆っていた */
+  body.view-floor .bb-main { display: none; }
+  body.view-floor { --attn-h: 0px; }
+  /* 帯は sticky(場所を取る)なので、fixed 用の上の余白は要らない */
+  body.view-floor .floor-root { padding-top: 0; }
+  .lift { position: fixed; inset: 0; }
+}
+
+/* スマホの縦リストは上から並べる(下に寄せると、ビルの上に空の夜空が広がってフロアが画面の下に隠れる) */
+@media (max-width: 760px) {
+  .bld-list .bld-scene { min-height: 0; justify-content: flex-start; padding-bottom: 12px; }
+  .bld-list .sky { min-height: 0; }
+  .bld-list .bld-street { display: none; }
+  .bld-list .bld-sign { margin-bottom: 12px; }
+  /* フロアの中: 社長の指示などのカードは、枠の中に収める(長い一覧は枠の中でスクロール) */
+  #instr { overflow: hidden; }
+  #instr .in-list { max-height: min(30vh, 240px); }
+  #instr .in-item { flex: none; }
+  #instr .in-item.cur .in-text { max-height: 6em; }
+}
+/* PC: 設定欄を開いている間は、ビルを左へ寄せて右の窓が隠れないようにする */
+@media (min-width: 761px) {
+  body:has(#building-settings:not([hidden])) .building-view { right: min(444px, 36vw); }
+}
+/* 設定欄の「自分用の表示」と、各行の説明 */
+.bs-sub { grid-column: 1 / -1; margin: 0; font-size: 11px; color: #5a5470; }
+.bs-own { margin-top: 12px; padding-top: 10px; border-top: 1px solid #e3ddee; display: grid; gap: 4px; }
+.bs-own button { justify-self: start; font: inherit; font-size: 13px; padding: 5px 12px; border: 1.5px solid #9a7fe0; background: #f6f2ff; border-radius: 12px; cursor: pointer; }
+.bs-own button[aria-checked="true"] { background: #9a7fe0; color: #fff; }
+.bs-own p { margin: 0; font-size: 11.5px; line-height: 1.5; color: #4a4458; }
+
+/* 日報・動画・設定のボタンは文字ラベル付き。スマホでは押しやすい大きさにする */
+.building-bar .bb-tools button { white-space: nowrap; }
+@media (max-width: 760px) {
+  .building-bar .bb-tools button { min-height: 36px; padding: 6px 12px; font-size: 13px; }
+}
+/* 確認待ちのフロアから入ったとき、移った先の確認カードを少しの間だけ目立たせる */
+.jump-hl { outline: 3px solid #ffb43c; outline-offset: 2px; }
+#decision, #waitbar { scroll-margin-top: calc(var(--bar-h) + 56px); }
+
+/* スマホ(フロア内): 帯の実際の高さ(app.js が --bar-real に入れる)の下に、確認待ちの赤い帯・確認カードを置く。固定の高さだと、帯が折り返したとき確認カードの上が隠れた */
+.bb-floor { display: none; }
+@media (max-width: 760px) {
+  body.view-floor .bb-floor:not([hidden]) { display: block; order: 3; flex: 1 1 100%; min-width: 0; font-size: 14px; font-weight: bold; line-height: 1.3; padding: 0 2px 2px; overflow-wrap: anywhere; }
+  body.view-floor .attn, body.view-floor .rc-demo { top: var(--bar-real, var(--bar-h)); }
+  :root.in-floor { --attn-h: var(--bar-real, var(--bar-h)); }
+  :root.in-floor.has-attn { --attn-h: calc(var(--bar-real, var(--bar-h)) + 44px); }
+  #decision, #waitbar { scroll-margin-top: calc(var(--bar-real, var(--bar-h)) + 44px + 12px); }
+}
+/* 動画の保存結果など長い文は、帯の下の欄に出す */
+.building-toast { position: fixed; z-index: 72; left: 50%; top: calc(var(--bar-real, var(--bar-h)) + 8px); transform: translateX(-50%); box-sizing: border-box; width: min(560px, calc(100vw - 20px)); margin: 0; padding: 8px 12px; border-radius: 10px; background: #1b1f4b; color: #f2f0fb; border: 1px solid rgba(142, 245, 228, 0.4); font-size: 12.5px; line-height: 1.5; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4); }
+.building-toast[hidden] { display: none; }
+.bs-own-state { font-weight: bold; color: #3b2f6b; }
+
+/* 家具の札が担当の名札と重なったときは、名札を優先して家具の札を隠す(office.js が測って付ける) */
+.dept.dept-ovl { opacity: 0; transition: opacity 0.15s; }
+
+/* 帯の「確認待ち」ボタン */
+.building-bar button.bb-wait-btn { display: flex; align-items: baseline; gap: 6px; padding: 2px 10px; min-height: 28px; border-color: rgba(255, 212, 90, 0.7); background: rgba(255, 212, 90, 0.14); }
+.building-bar button.bb-wait-btn:hover { background: rgba(255, 212, 90, 0.28); }
+.bb-go { font-size: 11px; color: #ffd45a; }
+.bb-waitlist { position: fixed; z-index: 73; top: calc(var(--bar-real, var(--bar-h)) + 6px); right: 12px; min-width: 220px; max-width: calc(100vw - 24px); box-sizing: border-box; padding: 8px; border-radius: 10px; background: #1b1f4b; color: #f2f0fb; border: 1px solid rgba(255, 212, 90, 0.6); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); display: grid; gap: 4px; }
+.bb-waitlist[hidden] { display: none; }
+.bw-head { margin: 0 2px 2px; font-size: 11.5px; opacity: 0.75; }
+.bw-item { font: inherit; font-size: 14px; text-align: left; color: #f2f0fb; background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.24); border-radius: 8px; padding: 8px 12px; min-height: 40px; cursor: pointer; }
+.bw-item:hover, .bw-item:focus-visible { background: rgba(255, 212, 90, 0.25); }
+
+/* 動画の保存結果: 短い1行。詳しい説明は「くわしく」で開く */
+.building-toast .bt-main { font-weight: bold; }
+.building-toast .bt-more { font: inherit; font-size: 12px; margin-left: 8px; padding: 2px 10px; color: #f2f0fb; background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 10px; cursor: pointer; }
+.building-toast .bt-more[hidden], .building-toast .bt-detail[hidden] { display: none; }
+.building-toast .bt-detail { margin: 6px 0 0; font-size: 12px; line-height: 1.55; opacity: 0.92; }
+
+/* スマホのフロア内: 帯は1行(戻る・フロア名・ボタン)。数字と日報・動画・設定は、ボタンで下に開く */
+.bb-more { display: none; }
+@media (max-width: 760px) {
+  body.view-floor .bb-more { display: inline-block; order: 2; margin-left: auto; }
+  body.view-floor .bb-floor:not([hidden]) { order: 1; flex: 1 1 0; min-width: 0; padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; font-size: 13px; }
+  body.view-floor .bb-tools { display: none; }
+  body.view-floor.bar-open .bb-tools { display: flex; order: 4; flex: 1 1 100%; flex-wrap: wrap; margin-left: 0; }
+  body.view-floor.bar-open .bb-main { display: flex; order: 3; }
+  body.view-floor .building-bar { flex-wrap: wrap; }
+}

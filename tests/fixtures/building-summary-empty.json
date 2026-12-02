@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "ts": 1789990000000,
+  "company": "ミマモリ・サンプル商事",
+  "bar": {
+    "tokensTotal": 0,
+    "tokensIn": 0,
+    "tokensOut": 0,
+    "usd": null,
+    "jpy": null,
+    "quota": null,
+    "activeFloors": 0,
+    "floorCount": 0,
+    "waitingCount": 0,
+    "staffTotal": 0
+  },
+  "floors": []
+}

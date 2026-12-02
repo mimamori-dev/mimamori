@@ -37,7 +37,7 @@ function freePort() {
 async function firstSnapshot(port) {
   const ac = new AbortController();
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/events`, { signal: ac.signal });
+    const res = await fetch(`http://127.0.0.1:${port}/events`, { signal: ac.signal, headers: { Cookie: "mimamori_view=own" } }); // 中身を確かめるので「自分用の表示」
     const reader = res.body.getReader();
     let buf = '';
     const dec = new TextDecoder();

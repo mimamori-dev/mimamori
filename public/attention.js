@@ -1,11 +1,14 @@
 // 社長の回答待ち(確認カード・成果物の承認待ち)に気づかせる。表示だけだと見落とすため、
 // 帯・タブ題の点滅・デスクトップ通知・通知音で知らせる。外部通信なし。/events は読み取りのみ。
 // 通知本文はカードの見出しだけ(金額・個人情報を入れない)。遠隔(スマホ)は帯と題の点滅だけで、通知・音は出さない。
-(() => {
-  'use strict';
+export function mountAttention(scope) {
+  const { window, document, setInterval, setTimeout, requestAnimationFrame } = scope.globals;
   const baseTitle = () => document.body?.dataset?.title || 'Mimamori'; // 画面(office.js)が選択中のフォルダ名を入れる
   const ACTIVE = new Set(['new', 'opened', 'approving', 'rejecting']);
-  const clip = (s, n) => { const a = Array.from(String(s ?? '')); return a.length > n ? `${a.slice(0, n).join('')}…` : a.join(''); };
+  // 切った後にも伏せ字の共通関数を通す(切れ目に鍵の頭が残らないように)。読み込めるまでは、サーバーで伏せ済みの文をそのまま切る
+  let rt = null;
+  import('/shared/redact.mjs').then((m) => { rt = (x) => m.clipRedacted(x, Infinity); }).catch(() => {});
+  const clip = (s, n) => { const a = Array.from(rt ? rt(String(s ?? '')) : String(s ?? '')); const o = a.length > n ? `${a.slice(0, n).join('')}…` : a.join(''); return rt ? rt(o) : o; }; // 伏せてから切り、切った後にもう一度伏せる
 
   /** snapshot から回答待ちの一覧 [{key, label}] を作る。成果物が件数だけ(遠隔)のときは count にだけ足す */
   function pendingOf(snap) {
@@ -94,7 +97,8 @@
     if (notified.has(it.key)) return;
     notified.add(it.key);
     try {
-      const n = new Notification('社長の回答待ち', { body: it.label, tag: `mimamori-${it.key}` });
+      // OS の通知センターには題・見出しを残さない(内容やプロジェクト名が入りうる)。詳しくは画面の帯で見る
+      const n = new Notification('社長の回答待ち', { body: it.key.startsWith('v:') ? '成果物の承認待ちがあります' : '確認カードの回答待ちがあります', tag: `mimamori-${it.key}` });
       n.onclick = () => { try { g.focus(); n.close(); } catch { /* 無視 */ } };
     } catch { /* 無視 */ }
   }
@@ -138,4 +142,20 @@
   // 接続は office.js が張っている /events を使う(同一接続先のSSE本数を増やさない)
   g.addEventListener('mimamori:snapshot', (e) => { try { render(e.detail); } catch { /* 無視 */ } });
   renderSwitches();
+  scope.onDispose(() => { // フロアを出るとき、題・ファビコン・帯の分の下げ幅を元に戻す
+    if (blink) { clearInterval(blink); blink = null; }
+    document.title = 'Mimamori';
+    setFavicon(false);
+    document.documentElement.classList?.toggle('has-attn', false);
+    try { ctx?.close(); } catch { /* 無視 */ }
+  });
+
+
+// 設定の折りたたみの開閉を覚える(保存できない環境でも動く)
+(() => {
+  const d = document.getElementById('settings');
+  if (!d) return;
+  try { if (localStorage.getItem('office.settingsOpen') === '1') d.open = true; } catch {}
+  d.addEventListener('toggle', () => { try { localStorage.setItem('office.settingsOpen', d.open ? '1' : '0'); } catch {} });
 })();
+}

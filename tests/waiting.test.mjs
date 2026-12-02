@@ -1,8 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createState, applyEvent, snapshot } from '../lib/state.mjs';
+import { createState, applyEvent, snapshot as snapshotAny } from '../lib/state.mjs';
+// 既定は遠隔向け(本文を出さない)。このテストは PC の画面に出る内容を見るので local にする
+const snapshot = (s, n = Date.now(), o = {}) => snapshotAny(s, n, { local: true, ...o });
 import { toOfficeEvent } from '../lib/describe.mjs';
+import { installFakeDate } from './fake-clock.mjs';
+installFakeDate(); // Date.now() を固定の始点にし、実時間に依らない
 
 const roster = JSON.parse(readFileSync(new URL('../roster.json', import.meta.url), 'utf8'));
 let t = 1000;

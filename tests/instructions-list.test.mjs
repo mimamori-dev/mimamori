@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { startTestServer, raw, openSse } from './helpers.mjs';
+import { startTestServer, raw as rawStd, openSse as openSseStd, OWN } from './helpers.mjs';
+// 中身(本文・名前)の動きを確かめるテストは「自分用の表示」で読む。標準の表示(許可リスト)は allowlist-view.test.mjs と leak-* で確かめる
+const openSse = (s, o = {}) => openSseStd(s, { ...o, headers: { ...OWN, ...(o.headers ?? {}) } });
+const raw = (port, p, o = {}) => rawStd(port, p, { ...o, headers: { ...OWN, ...(o.headers ?? {}) } });
+
 
 // 複数の指示の進み具合(snapshot.instructions)。設計書 11章
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'office-ilist-'));

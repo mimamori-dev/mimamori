@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startTestServer } from './helpers.mjs';
-import { createState, applyEvent, snapshot } from '../lib/state.mjs';
+import { createState, applyEvent, snapshot as snapshotAny } from '../lib/state.mjs';
+// 既定は遠隔向け(本文を出さない)。このテストは PC の画面に出る内容を見るので local にする
+const snapshot = (s, n = Date.now(), o = {}) => snapshotAny(s, n, { local: true, ...o });
 import { toOfficeEvent, summarizeTodos } from '../lib/describe.mjs';
 
 // 遠隔(スマホ)の口は既定で無効。このファイルは遠隔の動作も確かめるので有効(OFFICE_REMOTE=1)にする
@@ -97,7 +99,7 @@ test('遠隔(スマホ)の snapshot は pct だけ。進行中の見出し・件
   const s = createState(roster);
   applyEvent(s, hook([{ content: '機密の内容', status: 'in_progress', activeForm: '金額1,234,567円を確認しています' }]));
   assert.deepEqual(member(s, 'bucho', { local: false }).progress, { pct: 0 });
-  assert.ok(!JSON.stringify(snapshot(s)).includes('1,234,567'));
+  assert.ok(!JSON.stringify(snapshotAny(s)).includes('1,234,567'));
   assert.equal(member(s, 'bucho').progress.current, '金額1,234,567円を確認しています');
 
   const srv = await startTestServer({ port: 0, allowedRoot: dir });

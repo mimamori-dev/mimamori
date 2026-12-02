@@ -1,0 +1,55 @@
+{
+  "v": 1,
+  "ts": 1789990000000,
+  "company": "ミマモリ・サンプル商事",
+  "bar": {
+    "tokensTotal": 182400,
+    "tokensIn": 150000,
+    "tokensOut": 32400,
+    "usd": 1.84,
+    "jpy": 276,
+    "quota": {
+      "fiveHour": {
+        "pct": 42,
+        "resetsAt": 1790000000
+      },
+      "sevenDay": {
+        "pct": 17,
+        "resetsAt": 1790400000
+      }
+    },
+    "activeFloors": 2,
+    "floorCount": 3,
+    "waitingCount": 1,
+    "staffTotal": 6
+  },
+  "floors": [
+    {
+      "key": "demo-1",
+      "name": "第1開発部",
+      "staff": 4,
+      "status": "working",
+      "alert": null,
+      "alertCount": 0,
+      "idleSec": 0
+    },
+    {
+      "key": "demo-2",
+      "name": "第2開発部",
+      "staff": 2,
+      "status": "waiting",
+      "alert": "waiting",
+      "alertCount": 1,
+      "idleSec": 20
+    },
+    {
+      "key": "demo-3",
+      "name": "第3開発部",
+      "staff": 0,
+      "status": "idle",
+      "alert": null,
+      "alertCount": 0,
+      "idleSec": 7200
+    }
+  ]
+}

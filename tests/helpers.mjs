@@ -15,6 +15,8 @@ export const isBadPort = (p) => BAD_PORTS.has(p);
 export async function startTestServer(opts = {}) {
   // テストが本物の data/sns-queue.json を触らないよう、既定は存在しない一時の場所(使われたときだけ作られる)
   if (!('snsFile' in opts)) opts = { ...opts, snsFile: path.join(os.tmpdir(), `office-sns-${process.pid}-${Math.random().toString(36).slice(2)}`, 'sns-queue.json') };
+  // 画面で選んだフォルダ(本物の data/project-roots.json)を読まない。読むと、基準フォルダと社員の構成が使う人の環境しだいで変わる
+  if (!('rootsFile' in opts)) opts = { ...opts, rootsFile: null };
   if (opts.port !== 0) return startServer(opts);
   for (let i = 0; i < 20; i++) {
     const s = await startServer(opts);
@@ -36,9 +38,10 @@ export const raw = (port, p, { method = 'GET', headers = {}, body } = {}) => new
 });
 
 // 画面と同じ SSE を購読する。snapshot() は接続直後の1通、office(pred) は条件に合う更新を待つ
-export async function openSse(s) {
+export const OWN = { Cookie: 'mimamori_view=own' }; // 「自分用の表示」(標準は伏せた表示)
+export async function openSse(s, { headers = {} } = {}) {
   const ac = new AbortController();
-  const res = await fetch(`http://127.0.0.1:${s.port}/events`, { signal: ac.signal });
+  const res = await fetch(`http://127.0.0.1:${s.port}/events`, { signal: ac.signal, headers });
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let buf = '';

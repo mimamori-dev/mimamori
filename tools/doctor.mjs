@@ -32,7 +32,7 @@ export async function runDoctor({ projectDir = process.cwd(), env = process.env,
 
   const major = Number(process.versions.node.split('.')[0]);
   add('Node.js', major >= 20, `${process.versions.node}(20以上が必要)`);
-  add('OS', process.platform === 'win32' ? true : null, `${process.platform} ${os.release()}(動作確認は Windows のみ。それ以外は未確認)`);
+  add('OS', process.platform === 'win32' ? true : null, `${process.platform} ${os.release()}(Windows で動作確認。macOS・Linux は CI で起動とテストを確認、実機の操作は未確認)`);
 
   const hasModules = fs.existsSync(path.join(officeDir, 'node_modules', 'three'));
   add('node_modules', hasModules, hasModules ? 'three あり' : '無いか不完全です。`npm ci` を実行してください');

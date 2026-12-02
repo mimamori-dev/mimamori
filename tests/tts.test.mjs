@@ -85,10 +85,11 @@ test('VOICEVOX の宛先は同じPCだけ', async () => {
 });
 
 test('画面: 既定OFF・スイッチと設定・クレジット欄があり、外部URLを持たない', () => {
-  const html = fs.readFileSync(path.join(pub, 'index.html'), 'utf8');
+  // フロアの画面の骨組みは v0.3.0 から floor.js の FLOOR_HTML にあり、speech.js も floor.js が読み込む
+  const html = fs.readFileSync(path.join(pub, 'index.html'), 'utf8') + fs.readFileSync(path.join(pub, 'floor.js'), 'utf8');
   const js = fs.readFileSync(path.join(pub, 'speech.js'), 'utf8');
   assert.ok(html.includes('id="tts-sw"') && html.includes('aria-checked="false"') && html.includes('>OFF<'));
-  assert.ok(html.includes('id="tts-credit"') && html.includes('/static/speech.js'));
+  assert.ok(html.includes('id="tts-credit"') && html.includes("from './speech.js'"));
   assert.ok(!/https?:\/\//.test(js));
   assert.ok(js.includes("fetch('/tts'") && js.includes('if (!isRemote)'));
 });

@@ -1,0 +1,65 @@
+{
+  "v": 1,
+  "ts": 1768446000000,
+  "company": "みまもり商事(架空)",
+  "bar": {
+    "tokensTotal": 1834200,
+    "tokensIn": 1520000,
+    "tokensOut": 314200,
+    "usd": 12.34,
+    "jpy": 1850,
+    "quota": {
+      "fiveHour": {
+        "pct": 42,
+        "resetsAt": 1768456800
+      },
+      "sevenDay": {
+        "pct": 18,
+        "resetsAt": 1768953600
+      }
+    },
+    "activeFloors": 2,
+    "floorCount": 4,
+    "waitingCount": 1,
+    "staffTotal": 9
+  },
+  "floors": [
+    {
+      "key": "fl-3fa91c0b2e",
+      "name": "第2開発部",
+      "staff": 3,
+      "status": "waiting",
+      "alert": "approval",
+      "alertCount": 1,
+      "idleSec": 40
+    },
+    {
+      "key": "fl-a07d44e912",
+      "name": "第1開発部",
+      "staff": 4,
+      "status": "working",
+      "alert": null,
+      "alertCount": 0,
+      "idleSec": 2,
+      "folderName": "example-app"
+    },
+    {
+      "key": "fl-c5be0d7731",
+      "name": "第3開発部",
+      "staff": 2,
+      "status": "error",
+      "alert": "error",
+      "alertCount": 1,
+      "idleSec": 300
+    },
+    {
+      "key": "fl-0b6e9f2d48",
+      "name": "第4開発部",
+      "staff": 0,
+      "status": "idle",
+      "alert": null,
+      "alertCount": 0,
+      "idleSec": 5400
+    }
+  ]
+}

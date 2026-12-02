@@ -1,0 +1,53 @@
+# タグ(v*)の push と main への push で動き、「タグがあって、リリースが無いとき」だけリリースを作る。
+# package.json の version から v<version> を決める。タグが無ければ何もしない(成功で終わる)。
+# 使うのは GITHUB_TOKEN だけ。外部の非公式 action は使わない。
+name: release
+
+on:
+  push:
+    tags: ['v*']
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - name: リリースを作る(タグがあって、リリースが無いときだけ)
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          tag="v${version}"
+          if ! git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+            echo "タグ ${tag} がまだ無いので、何もしません。"
+            exit 0
+          fi
+          if gh release view "${tag}" >/dev/null 2>&1; then
+            echo "リリース ${tag} は作成済みなので、何もしません。"
+            exit 0
+          fi
+          notes="${RUNNER_TEMP}/release-notes.md"
+          # CHANGELOG.md の「## <version>」または「## [<version>]」の節だけをノートにする。無ければ短い既定の文
+          if [ -f CHANGELOG.md ]; then
+            awk -v v="${version}" '
+              /^## / { if (on) exit; h=$0; sub(/^## +\[?/, "", h); if (index(h, v) == 1) { on=1; next } }
+              on { print }
+            ' CHANGELOG.md > "${notes}"
+          fi
+          if [ ! -s "${notes}" ]; then
+            echo "Mimamori ${tag}" > "${notes}"
+          fi
+          assets=()
+          if [ -d docs/media ]; then
+            while IFS= read -r -d '' f; do assets+=("$f"); done < <(find docs/media -maxdepth 1 -type f -name '*.gif' -print0)
+          fi
+          gh release create "${tag}" --title "${tag}" --notes-file "${notes}" --verify-tag "${assets[@]}"

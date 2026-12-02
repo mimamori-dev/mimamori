@@ -6,7 +6,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { startTestServer, raw, openSse } from './helpers.mjs';
+import { startTestServer, raw as rawStd, openSse as openSseStd, OWN } from './helpers.mjs';
+// 中身(本文・名前)の動きを確かめるテストは「自分用の表示」で読む。標準の表示(許可リスト)は allowlist-view.test.mjs と leak-* で確かめる
+const openSse = (s, o = {}) => openSseStd(s, { ...o, headers: { ...OWN, ...(o.headers ?? {}) } });
+const raw = (port, p, o = {}) => rawStd(port, p, { ...o, headers: { ...OWN, ...(o.headers ?? {}) } });
+
 import { checkDeliverablePath, ALLOWED_EXT } from '../lib/deliverables.mjs';
 
 // 遠隔(スマホ)の口は既定で無効。このファイルは遠隔の動作も確かめるので有効(OFFICE_REMOTE=1)にする
@@ -92,7 +96,10 @@ test('登録: PC の snapshot には題・種類・ファイル名・一言だ�
     assert.deepEqual(Object.keys(d).sort(), ['approvedAt', 'confirmAt', 'createdAt', 'fileName', 'id', 'kind', 'note', 'openedAt', 'postText', 'posted', 'postedAt', 'rejectedAt', 'rejectedHasComment', 'removeAt', 'sns', 'status', 'title']);
     assert.equal(d.id, id);
     assert.equal(d.kind, 'video');
-    assert.equal(d.fileName, '月次報告.mp4');
+    assert.equal(d.fileName, '月次報告.mp4'); // 自分用の表示は本物の名前
+    // 標準の表示は、実際のファイル名・題・一言を送らない(拡張子と決まった文だけ)
+    const std = await (async () => { const x = await openSseStd(s); try { return (await x.snapshot()).deliverables[0]; } finally { x.close(); } })();
+    assert.deepEqual([std.fileName, std.title, std.note], ['(ファイル).mp4', '成果物(.mp4)', '']);
     assert.equal(d.title.length, 60);
     assert.equal(d.note.length, 80);
     assert.equal(d.status, 'new');
@@ -454,4 +461,43 @@ test('他サイト由来・遠隔の承認・差し戻しは 403 で状態を変
     }
     assert.equal((await item(s, id)).status, 'new');
   });
+});
+
+test('フォルダを開く: 登録済みidだけ。パスはサーバー保持分で、状態は変えない。不明id 404・差し替え 409・失敗 502・連打 429', async () => {
+  const revealed = [];
+  const opts = { revealer: async (p) => { revealed.push(p); return true; } };
+  await withServer(async (s, opened) => {
+    const f = mk('成果物/フォルダ用.pptx');
+    const id = await regId(s, '成果物/フォルダ用.pptx');
+    const r = await post(s, '/deliverable-reveal', { id, path: path.join(outside, 'secret.txt'), cmd: 'calc.exe' });
+    assert.equal(r.status, 204);
+    assert.deepEqual(revealed, [fs.realpathSync.native(f)]); // クライアントのパスは無視
+    assert.equal(opened.length, 0);
+    assert.equal((await snapOf(s)).deliverables[0].status, 'new'); // 確認中にもならない
+    assert.equal((await post(s, '/deliverable-reveal', { id: 'v999' })).status, 404);
+    assert.equal((await post(s, '/deliverable-reveal', { id: 5 })).status, 400);
+    fs.rmSync(f);
+    assert.equal((await post(s, '/deliverable-reveal', { id })).status, 409);
+  }, opts);
+  await withServer(async (s) => {
+    const id = await regId(s, '成果物/月次報告.mp4');
+    assert.equal((await post(s, '/deliverable-reveal', { id })).status, 502);
+  }, { revealer: async () => false });
+  await withServer(async (s) => {
+    const id = await regId(s, '成果物/月次報告.mp4');
+    assert.equal((await post(s, '/deliverable-reveal', { id })).status, 204);
+    assert.equal((await post(s, '/deliverable-reveal', { id })).status, 429);
+  }, { ...opts, openMinIntervalMs: 1000 });
+});
+
+test('フォルダを開く: 遠隔・他サイト・別Hostは 403', async () => {
+  await withServer(async (s) => {
+    assert.equal(await s.enableRemote({ host: '127.0.0.1', token: TOKEN, port: 0 }), true);
+    const id = await regId(s, '成果物/月次報告.mp4');
+    const r = await raw(s.remotePort(), '/deliverable-reveal', { method: 'POST', headers: { ...J, Cookie: `office_key=${TOKEN}` }, body: JSON.stringify({ id }) });
+    assert.equal(r.status, 403);
+    assert.equal((await post(s, '/deliverable-reveal', { id }, { ...J, Origin: 'http://evil.example' })).status, 403);
+    assert.equal((await post(s, '/deliverable-reveal', { id }, { ...J, 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+    assert.equal((await post(s, '/deliverable-reveal', { id }, { ...J, Host: 'evil.example:1' })).status, 403);
+  }, { revealer: async () => { throw new Error('呼ばれてはいけない'); } });
 });

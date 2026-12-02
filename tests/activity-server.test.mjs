@@ -1,7 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { startTestServer, raw, openSse } from './helpers.mjs';
+import { startTestServer, raw as rawStd, openSse as openSseStd, OWN } from './helpers.mjs';
+// 中身(本文・名前)の動きを確かめるテストは「自分用の表示」で読む。標準の表示(許可リスト)は allowlist-view.test.mjs と leak-* で確かめる
+const openSse = (s, o = {}) => openSseStd(s, { ...o, headers: { ...OWN, ...(o.headers ?? {}) } });
+const raw = (port, p, o = {}) => rawStd(port, p, { ...o, headers: { ...OWN, ...(o.headers ?? {}) } });
+
 
 // 遠隔(スマホ)の口は既定で無効。このファイルは遠隔の動作も確かめるので有効(OFFICE_REMOTE=1)にする
 process.env.OFFICE_REMOTE = '1';
@@ -31,7 +35,7 @@ test('PC の snapshot には activity と reviewing が載り、遠隔の snapsh
     await post(s.port, { ...base, ts: 1, kind: 'tool', text: 'x', toolName: 'Bash', toolArg: 'git status' });
     const sse = await openSse(s);
     const local = await sse.snapshot();
-    assert.equal(local.activity[0].text, 'Bash: git status');
+    assert.equal(local.activity[0].text, 'Bash(git)'); // コマンド全文は画面へ出さず、種別だけ(lib/redact.mjs)
     assert.ok('reviewing' in local);
     sse.close();
     const remote = await remoteSnapshot(s.remotePort());

@@ -1,0 +1,19 @@
+{
+  "date": "2026-12-01",
+  "company": "ミマモリ・サンプル商事",
+  "activeFloors": 3,
+  "staffTotal": 11,
+  "toolRuns": 248,
+  "tools": {
+    "read": 90,
+    "write": 70,
+    "run": 60,
+    "search": 28
+  },
+  "mvp": {
+    "key": "demo-1",
+    "name": "第1開発部",
+    "toolRuns": 120
+  },
+  "tokensTotal": 182400
+}

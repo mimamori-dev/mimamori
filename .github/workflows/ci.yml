@@ -1,0 +1,44 @@
+# Windows / macOS / Linux で、テスト・文法検査・起動テスト・スクリーンショットを回す。
+# データはすべて架空(tools/ci-smoke.mjs)。ログとスクリーンショットは画面と同じ伏せ字を通した出力だけ。
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: npm ci
+        run: npm ci --ignore-scripts
+      - name: 文法検査
+        run: node tools/check-syntax.mjs
+      - name: npm test
+        run: npm test
+      # 別ポート(4450)で起動し、/health などの応答と伏せ字を確かめ、ヘッドレス Chrome でスクリーンショットを撮る。
+      # スクリーンショットは撮れなくても失敗にしない(ランナーの GPU・Chrome の事情に左右されるため)。起動と応答は必須
+      - name: 起動テスト・スクリーンショット
+        run: node tools/ci-smoke.mjs --port 4450 --screenshot ci-artifacts/office-${{ runner.os }}.png
+      - name: スクリーンショットを保存
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: screenshot-${{ runner.os }}
+          path: ci-artifacts/*.png
+          if-no-files-found: warn
+          retention-days: 7

@@ -1,0 +1,7 @@
+{
+  "floors": [
+    { "id": "demo-1", "name": "第1開発部", "cwd": "C:/Users/example/work/demo-1", "offsetMs": 0, "speed": 1, "quota": true },
+    { "id": "demo-2", "name": "第2開発部", "cwd": "C:/Users/example/work/demo-2", "offsetMs": 2500, "speed": 0.85, "quota": false, "askAtMs": 20000 },
+    { "id": "demo-3", "name": "第3開発部", "cwd": "C:/Users/example/work/demo-3", "offsetMs": 5000, "speed": 1.25, "quota": false, "agents": ["a-imp", "a-qa"] }
+  ]
+}

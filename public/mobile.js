@@ -1,0 +1,78 @@
+// スマホ(縦画面)用: 担当リスト(誰が何をしているか)・接続待ちの説明・オフィスのタップ拡大。
+// 3D の絵は小さく文字が読めないので、同じ内容を文字で先に出す。PC では CSS で隠れる。
+import { redactText } from '/shared/redact.mjs';
+
+// フロアに入るたびに呼ぶ。lite(スマホ)では3Dを作らないので、拡大の部品は付けない
+export function mountMobile(scope, { lite = false } = {}) {
+const { window, document, setInterval, setTimeout, requestAnimationFrame } = scope.globals;
+const $ = (s) => document.querySelector(s);
+const mq = window.matchMedia('(max-width: 760px)');
+const ST = { working: ['作業中', 0], waiting: ['確認待ち', 1], done: ['完了', 2], idle: ['待機', 3] };
+const safe = (t) => { try { return redactText(String(t ?? '')); } catch { return ''; } }; // 伏せ字に失敗したら出さない
+let got = false;
+
+const sum = $('#m-sum');
+const list = $('#m-list');
+// 接続が遅いときに空に見えないよう、待っている間の説明を出す
+const wait = setTimeout(() => { if (!got) sum.textContent = 'まだ状態を受け取れていません。サーバーが動いているか確認して、少し待ってください(自動でつなぎ直します)'; }, 8000);
+
+function render(sn) {
+  got = true; clearTimeout(wait);
+  const ms = (sn.members ?? []).filter((m) => m && m.seat);
+  if (!ms.length) { sum.textContent = '担当の名簿がまだありません'; list.replaceChildren(); return; }
+  const n = (k) => ms.filter((m) => m.status === k).length;
+  sum.textContent = `作業中 ${n('working')}人 ・ 確認待ち ${n('waiting')}人 ・ 完了 ${n('done')}人 ・ 待機 ${n('idle')}人`;
+  const rows = ms.map((m, i) => ({ m, i })).sort((a, b) => ((ST[a.m.status]?.[1] ?? 4) - (ST[b.m.status]?.[1] ?? 4)) || a.i - b.i);
+  list.replaceChildren(...rows.map(({ m }) => {
+    const li = document.createElement('li');
+    const s = ST[m.status] ? m.status : 'idle';
+    li.className = `m-row s-${s}`;
+    const head = document.createElement('div'); head.className = 'm-head';
+    const dot = document.createElement('i'); dot.className = 'm-dot';
+    const nm = document.createElement('b'); nm.textContent = safe(m.nickname || m.name);
+    const role = document.createElement('span'); role.className = 'm-role'; role.textContent = safe(m.role || '');
+    const st = document.createElement('em'); st.className = 'm-st'; st.textContent = (ST[s] ?? ST.idle)[0];
+    head.append(dot, nm, role, st);
+    li.append(head);
+    const b = safe(m.bubble);
+    if (b && s !== 'idle') { const p = document.createElement('p'); p.className = 'm-say'; p.textContent = b; li.append(p); }
+    return li;
+  }));
+}
+window.addEventListener('mimamori:snapshot', (e) => { if (e.detail) render(e.detail); });
+// 案件ボードの「待機」(手の空いている人の一覧)は、スマホでは縦に長くなる。見出しを押すまで畳む(確認待ち・作業中を先に出す並びは CSS)
+// 完了の一覧(数十件になる)も同じく畳む。件数は見出しに出ている
+for (const colName of ['idle', 'done']) {
+  const col = $(`#board .col[data-col="${colName}"]`);
+  const head = col?.querySelector('h2');
+  if (!head) continue;
+  head.tabIndex = 0; head.setAttribute('role', 'button'); head.setAttribute('aria-expanded', 'false');
+  const flip = () => head.setAttribute('aria-expanded', String(col.classList.toggle('open')));
+  head.addEventListener('click', flip);
+  head.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } });
+}
+
+if (lite) return; // 3D が無いので拡大の部品は付けない
+// タップで拡大(2本指で動かす・つまんで拡大縮小)。閉じるはもう一度ボタンかタップ
+const stage = $('#stage');
+const btn = $('#m-zoom');
+function setZoom(on) {
+  if (on && !mq.matches) return;
+  stage.classList.toggle('zoomed', on);
+  document.body.classList.toggle('stage-zoom', on);
+  btn.textContent = on ? '✕ 閉じる' : '🔍 拡大';
+  btn.setAttribute('aria-pressed', String(on));
+  window.dispatchEvent(new Event('resize'));
+  window.dispatchEvent(new Event('mimamori:stage-zoom'));
+}
+btn.addEventListener('click', (e) => { e.stopPropagation(); setZoom(!stage.classList.contains('zoomed')); });
+let down = null;
+stage.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: Date.now() }; });
+stage.addEventListener('pointerup', (e) => {
+  if (!mq.matches || !down || e.target === btn) return;
+  const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y) > 10 || Date.now() - down.t > 500;
+  down = null;
+  if (!moved && !stage.classList.contains('zoomed')) setZoom(true); // 拡大中のタップは人形の操作と区別できないので閉じない(ボタンで閉じる)
+});
+mq.addEventListener('change', () => { if (!mq.matches) setZoom(false); });
+}

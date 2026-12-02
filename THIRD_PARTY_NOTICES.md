@@ -4,7 +4,7 @@
 
 | 名前 | 版 | ライセンス | 著作権表示 |
 |---|---|---|---|
-| qrcode-generator | 2.0.4 | MIT | Copyright (c) Kazuhiko Arase |
+| qrcode-generator | 2.0.4 | MIT | Copyright (c) 2009 Kazuhiko Arase(出典: 配布物の dist/qrcode.js 冒頭。配布物に LICENSE ファイルは無い) |
 | three | 0.186.1 | MIT | Copyright © 2010-2026 three.js authors |
 
 ## MIT License(上の2件に共通の条文)

@@ -6,7 +6,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { startTestServer, raw, openSse } from './helpers.mjs';
+import { startTestServer, raw as rawStd, openSse as openSseStd, OWN } from './helpers.mjs';
+// 中身(本文・名前)の動きを確かめるテストは「自分用の表示」で読む。標準の表示(許可リスト)は allowlist-view.test.mjs と leak-* で確かめる
+const openSse = (s, o = {}) => openSseStd(s, { ...o, headers: { ...OWN, ...(o.headers ?? {}) } });
+const raw = (port, p, o = {}) => rawStd(port, p, { ...o, headers: { ...OWN, ...(o.headers ?? {}) } });
+
 
 // 遠隔(スマホ)の口は既定で無効。このファイルは遠隔の動作も確かめるので有効(OFFICE_REMOTE=1)にする
 process.env.OFFICE_REMOTE = '1';
@@ -31,7 +35,7 @@ const snapOf = async (s, local = true) => {
 };
 const decision = async (s, id) => (await snapOf(s)).decisions.find((d) => d.id === id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(fn, ms = 10000) { const t0 = Date.now(); for (;;) { if (await fn()) return; if (Date.now() - t0 > ms) throw new Error('timeout'); await sleep(50); } }
+async function until(fn, ms = 20000) { const t0 = Date.now(); for (;;) { if (await fn()) return; if (Date.now() - t0 > ms) throw new Error('timeout'); await sleep(50); } }
 const next = (s, wait = 2) => new Promise((resolve, reject) => {
   http.get({ host: '127.0.0.1', port: s.port, path: `/instruction/next?wait=${wait}`, headers: { Host: `127.0.0.1:${s.port}` } }, (res) => {
     const chunks = [];

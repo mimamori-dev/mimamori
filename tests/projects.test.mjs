@@ -5,7 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { startTestServer, raw, openSse, untilEffect } from './helpers.mjs';
+import { startTestServer, raw as rawStd, openSse as openSseStd, untilEffect, OWN } from './helpers.mjs';
+// 中身(本文・名前)の動きを確かめるテストは「自分用の表示」で読む。標準の表示(許可リスト)は allowlist-view.test.mjs と leak-* で確かめる
+const openSse = (s, o = {}) => openSseStd(s, { ...o, headers: { ...OWN, ...(o.headers ?? {}) } });
+const raw = (port, p, o = {}) => rawStd(port, p, { ...o, headers: { ...OWN, ...(o.headers ?? {}) } });
+
 import { sanitizeEvent, hasSecret, REDACTED } from '../lib/guard.mjs';
 import { loadProjects, claudeDirName, transcriptInProject, projectsFromOrigin, DEFAULT_PROJECT } from '../lib/projects.mjs';
 import { checkDeliverablePath } from '../lib/deliverables.mjs';
@@ -242,7 +246,9 @@ test('認証情報らしい文字列は、画面の状態にも活動ログに�
     const snap = await snapOf(s);
     const all = JSON.stringify(snap);
     for (const bad of ['.dev.vars', 'CF_API_TOKEN', secret, 'hunter2', 'surprise']) assert.equal(all.includes(bad), false, bad);
-    assert.equal(all.includes(REDACTED), true);
+    // 標準の表示(許可リスト)にも残らない
+    const std = JSON.stringify(await (async () => { const x = await openSseStd(s); try { return await x.snapshot(); } finally { x.close(); } })());
+    for (const bad of ['.dev.vars', 'CF_API_TOKEN', secret, 'hunter2', 'surprise', 'Bearer', 'DB_PASSWORD']) assert.equal(std.includes(bad), false, bad);
     assert.equal(snap.instruction.source, 'terminal'); // source は外から名乗れない
   });
 });
@@ -341,9 +347,12 @@ test('transcript: apps は自分のフォルダのものだけ数える。demo �
 
 test('/projects は表示名と色だけを返し、ルートのパスを出さない。SSE は選んだ1つだけを配る', async () => {
   await withServer(async (s, env) => {
-    const r = await raw(s.port, '/projects');
+    const r = await rawStd(s.port, '/projects'); // 標準の表示は別名の id
     assert.equal(r.status, 200);
-    assert.deepEqual(JSON.parse(r.text).map((p) => p.id).sort(), ['apps', 'demo']);
+    const ids = JSON.parse(r.text).map((p) => p.id).sort();
+    assert.equal(ids.length, 2);
+    assert.equal(ids[0], 'demo');
+    assert.match(ids[1], /^project-[0-9a-f]{10}$/); // 鍵つきの別名(本物の ID の apps は出さない)
     assert.equal(r.text.includes(env.rootA), false);
     const sseA = await (async () => { const ac = new AbortController(); const res = await fetch(`http://127.0.0.1:${s.port}/events?project=apps`, { signal: ac.signal }); return { res, ac, reader: res.body.getReader() }; })();
     const sseK = await openSse(s);
@@ -389,7 +398,7 @@ test('hook: --project を宣言し、cwd を足して送る。省略時は proje
     // 宣言なし・cwd が demo → demo
     await untilEffect(async () => runHook([], input({ cwd: env.rootK }), s.port), async () => toolCount(await snapOf(s)) >= 1);
     const secretInput = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: 'C:/x/.dev.vars' }, cwd: env.rootK });
-    await untilEffect(async () => runHook([], secretInput, s.port), async () => JSON.stringify(await snapOf(s)).includes(REDACTED));
+    await untilEffect(async () => runHook([], secretInput, s.port), async () => toolCount(await snapOf(s)) >= 2); // 標準の表示は決まった型の文だけなので、件数で届いたことを見る
     assert.equal(JSON.stringify(await snapOf(s)).includes('.dev.vars'), false);
   });
 });

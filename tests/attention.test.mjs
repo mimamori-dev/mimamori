@@ -23,9 +23,13 @@ function boot({ perm = 'granted', noNotification = false } = {}) {
   const g = { addEventListener: (t, f) => { lst[t] = f; }, document, EventSource: ES, AudioContext: AC, localStorage: { getItem: () => null, setItem() {} }, matchMedia: () => ({ matches: false }), focus() {}, setTimeout, setInterval: (f) => { timers.push(f); return timers.length; }, clearInterval() {}, encodeURIComponent };
   if (!noNotification) g.Notification = N;
   g.window = g;
-  vm.runInNewContext(src, g);
+  // attention.js は mountAttention(scope) を export するモジュール。テストでは export を外して、偽の scope で呼ぶ
+  g.scope = { on: (t, e, f) => t.addEventListener(e, f), onDispose: (f) => { g.disposers.push(f); }, globals: { window: g, document, setInterval: g.setInterval, setTimeout: g.setTimeout, requestAnimationFrame() {} } };
+  g.disposers = [];
+  vm.runInNewContext(`${src.replace(/^export function/gm, 'function')}
+mountAttention(scope);`, g);
   const push = (snap) => lst['mimamori:snapshot']({ detail: snap });
-  return { g, els, document, shown, push, link, beeps: () => beeps, click: () => docL.pointerdown?.(), timers };
+  return { g, els, document, disposers: g.disposers, shown, push, link, beeps: () => beeps, click: () => docL.pointerdown?.(), timers };
 }
 const dec = (id, header, status = 'pending') => ({ id, header, status });
 
@@ -46,7 +50,7 @@ test('新着でタブ題・帯・ファビコン・通知(本文は見出しの�
   t.push({ decisions: [dec('d1', '最初'), dec('d2', 'あ'.repeat(100))] });
   assert.equal(t.shown.length, 1);
   assert.equal(t.shown[0].title, '社長の回答待ち');
-  assert.equal(Array.from(t.shown[0].o.body).length, 41);
+  assert.equal(t.shown[0].o.body, '確認カードの回答待ちがあります'); // 本文に見出し・題を入れない(OS の通知センターに残るため)
   t.push({ decisions: [dec('d1', '最初'), dec('d2', 'あ'.repeat(100))] }); // 同じ件
   assert.equal(t.shown.length, 1);
   t.push({ decisions: [] }); // 全部閉じたら元に戻る

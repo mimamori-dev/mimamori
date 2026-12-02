@@ -8,3 +8,5 @@ data/
 .DS_Store
 Thumbs.db
 remote.json
+ci-artifacts/
+.internal/

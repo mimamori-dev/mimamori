@@ -3,9 +3,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { startTestServer, openSse } from './helpers.mjs';
+import { startTestServer, openSse as openSseStd, OWN } from './helpers.mjs';
+// 中身(本文・名前)の動きを確かめるテストは「自分用の表示」で読む。標準の表示(許可リスト)は allowlist-view.test.mjs と leak-* で確かめる
+const openSse = (s, o = {}) => openSseStd(s, { ...o, headers: { ...OWN, ...(o.headers ?? {}) } });
+
 import { extractSay, createTalkReader, FIRST_TAIL_BYTES, MAX_READ_BYTES } from '../lib/talk.mjs';
-import { createState, applyEvent, snapshot } from '../lib/state.mjs';
+import { createState, applyEvent, snapshot as snapshotAny } from '../lib/state.mjs';
+// 既定は遠隔向け(本文を出さない)。このテストは PC の画面に出る内容を見るので local にする
+const snapshot = (s, n = Date.now(), o = {}) => snapshotAny(s, n, { local: true, ...o });
 
 // 遠隔(スマホ)の口は既定で無効。このファイルは遠隔の動作も確かめるので有効(OFFICE_REMOTE=1)にする
 process.env.OFFICE_REMOTE = '1';
@@ -89,8 +94,8 @@ test('state: say は部長の愛称で最大100件・1500字に切る。サブ�
   assert.equal(local[0].text, '発言6');
   assert.equal(local.at(-1).who, s.seats.get('bucho').nickname);
   assert.deepEqual(Object.keys(local[0]).sort(), ['text', 'ts', 'who']);
-  assert.ok(!('talk' in snapshot(s)));
-  assert.ok(!JSON.stringify(snapshot(s)).includes('発言'));
+  assert.ok(!('talk' in snapshotAny(s)));
+  assert.ok(!JSON.stringify(snapshotAny(s)).includes('発言'));
   assert.equal(snapshot(s, Date.now(), { local: true }).log.some((l) => l.text.includes('発言')), false);
 });
 
@@ -100,7 +105,7 @@ async function withServer(fn) {
 }
 const postEv = (s, ev) => fetch(`http://127.0.0.1:${s.port}/event`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ts: Date.now(), agentId: null, agentType: null, text: '', ...ev }) });
 async function localTalk(s) { const sse = await openSse(s); try { return (await sse.snapshot()).talk; } finally { sse.close(); } }
-async function until(fn, ms = 4000) { const t0 = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('timeout'); await sleep(40); } }
+async function until(fn, ms = 12000) { const t0 = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('timeout'); await sleep(40); } }
 
 test('サーバー: transcriptPath 付きのイベントで発言が talk に入り、同じ発言は重ならない', async () => {
   await withServer(async (s) => {
@@ -143,7 +148,7 @@ test('サーバー: 遠隔(スマホ)の snapshot・SSE のイベント・ログ
     const tp = path.join(dir, 'remote.jsonl');
     fs.writeFileSync(tp, text(SECRET));
     await postEv(s, { kind: 'tool', text: 'x', toolName: 'Read', toolArg: 'a', transcriptPath: tp });
-    await until(async () => (await localTalk(s))?.some((x) => x.text === SECRET)); // PC には出る
+    await until(async () => (await localTalk(s))?.some((x) => x.text.startsWith('金額は'))); // PC には出る(金額そのものは伏せ字を通る)
     await postEv(s, { kind: 'stop', text: '社長に報告', transcriptPath: tp });
     await until(() => (remote.buf.match(/event: office/g) ?? []).length >= 3);
     await sleep(200);

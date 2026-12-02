@@ -1,3 +1,4 @@
+import { redactPaths } from '../lib/redact.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -35,10 +36,12 @@ test('既定(無効)では Tailscale の宛先があっても口を開かず、r
   } finally { await s.close(); }
 });
 
-test('無効なら PC 側の /remote-info は 404', async () => {
+test('無効なら PC 側の /remote-info は 200 で「無効」(404 の赤いエラーを出さない)', async () => {
   const s = await startTestServer({ port: 0, allowedRoot: dir, remoteAllowed: false });
   try {
-    assert.equal((await fetch(`http://127.0.0.1:${s.port}/remote-info`)).status, 404);
+    const r = await fetch(`http://127.0.0.1:${s.port}/remote-info`);
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { enabled: false, url: null });
   } finally { await s.close(); }
 });
 
@@ -47,7 +50,7 @@ test('環境変数が無ければ startServer の既定は無効', async () => {
   delete process.env.OFFICE_REMOTE;
   const s = await startTestServer({ port: 0, allowedRoot: dir });
   try {
-    assert.equal((await fetch(`http://127.0.0.1:${s.port}/remote-info`)).status, 404);
+    assert.equal((await fetch(`http://127.0.0.1:${s.port}/remote-info`)).status, 200);
     assert.equal(await s.enableRemote({ host: '127.0.0.1', token: TOKEN, port: 0 }), false);
   } finally {
     await s.close();
@@ -86,7 +89,7 @@ test('OFFICE_REMOTE=1 なら Tailscale の宛先に口を開き、合言葉を�
     clearInterval(t);
     assert.ok(s.remotePort());
     assert.equal(fs.existsSync(path.join(d, 'remote.json')), true);
-    const info = await (await fetch(`http://127.0.0.1:${s.port}/remote-info`)).json();
+    const info = await (await fetch(`http://127.0.0.1:${s.port}/remote-info`, { headers: { Cookie: 'mimamori_view=own' } })).json();
     assert.match(info.url, new RegExp(`^http://127\\.0\\.0\\.1:${s.remotePort()}/\\?k=`));
   } finally {
     console.log = log;
@@ -133,6 +136,6 @@ test('remote-rotate は作成先のパスを出し、合言葉は出さない', 
   const d = fs.mkdtempSync(path.join(dir, 'rotpath-'));
   const r = spawnSync(process.execPath, [path.join(import.meta.dirname, '..', 'tools', 'remote-rotate.mjs'), '--yes'], { env: { ...process.env, OFFICE_REMOTE_DIR: d }, encoding: 'utf8' });
   assert.equal(r.status, 0);
-  assert.ok(r.stdout.includes(path.join(d, 'remote.json')));
+  assert.ok(r.stdout.includes(redactPaths(path.join(d, 'remote.json')))); // 画面録画にユーザー名入りのパスを出さない
   assert.ok(!r.stdout.includes(JSON.parse(fs.readFileSync(path.join(d, 'remote.json'), 'utf8')).token));
 });

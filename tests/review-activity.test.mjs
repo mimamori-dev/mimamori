@@ -1,8 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createState, applyEvent, snapshot } from '../lib/state.mjs';
+import { createState, applyEvent, snapshot as snapshotAny } from '../lib/state.mjs';
+// 既定は遠隔向け(本文を出さない)。このテストは PC の画面に出る内容を見るので local にする
+const snapshot = (s, n = Date.now(), o = {}) => snapshotAny(s, n, { local: true, ...o });
 import { toOfficeEvent } from '../lib/describe.mjs';
+import { installFakeDate } from './fake-clock.mjs';
+installFakeDate(); // Date.now() を固定の始点にし、実時間に依らない
 
 const roster = JSON.parse(readFileSync(new URL('../roster.json', import.meta.url), 'utf8'));
 let t = 1000;
@@ -122,12 +126,12 @@ test('レビュー担当の完了は、部長のレビュー対象にならな�
   assert.equal(snapshot(s).reviewing, null);
 });
 
-test('hook の tool イベントに toolName / toolArg(ファイル名・コマンド先頭80字)が付く', () => {
+test('hook の tool イベントに toolName / toolArg(ファイル名・コマンドの種類)が付く', () => {
   const e = toOfficeEvent({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: 'C:\\a\\b\\c.xlsx' } }, 1);
   assert.equal(e.toolName, 'Read');
   assert.equal(e.toolArg, 'c.xlsx');
-  const b = toOfficeEvent({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'x'.repeat(200) } }, 1);
-  assert.equal(b.toolArg.length, 80);
+  const b = toOfficeEvent({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'git push origin main' } }, 1);
+  assert.equal(b.toolArg, 'コマンド(git)'); // 全文・パスは活動ログにも出さない
 });
 
 // ---- 活動ログ ----
@@ -158,6 +162,6 @@ test('activity: 200件まで、遠隔(local でない)の snapshot には載ら�
   const a = snapshot(s, 0, { local: true }).activity;
   assert.equal(a.length, 200);
   assert.equal(a[0].text, 'Bash: cmd249');
-  assert.equal('activity' in snapshot(s), false);
+  assert.equal('activity' in snapshotAny(s), false);
   assert.equal('activity' in snapshot(s, 0, { local: false }), false);
 });

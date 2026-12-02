@@ -1,6 +1,19 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { redactPaths, redactText, clipRedacted } from '/shared/redact.mjs'; // サーバーと同じ伏せ字の実装(二重実装しない)
+import { createArrivalTracker, ARRIVAL_TEXT, counterText, closingText } from './arrival.js';
+import { createScope } from './floor-scope.js';
+
+// 1つのフロアのオフィス画面を作る(import しただけでは何も接続しない)。戻り値の dispose で、タイマー・イベント・EventSource・WebGL を全部捨てる。
+// floor.js が先にフロアの DOM(#stage など)を root の中に作ってから呼ぶ。
+export function startOffice(root, { key = null, name: floorName = '', lite = false } = {}) {
+const S = createScope();
+const { window, document, setInterval, setTimeout, requestAnimationFrame } = S.globals;
+function nullRenderer() {
+  const domElement = document.createElement('canvas');
+  return { domElement, shadowMap: {}, setPixelRatio() {}, setSize() {}, render() {}, dispose() {}, getSize: (v) => v, getPixelRatio: () => 1, forceContextLoss() {} };
+}
 
 // 席の配置と色。色は roster.json と揃える(roster.json は public/ の外なので配信されない)
 const DEPTS = [
@@ -68,29 +81,22 @@ const el = (tag, cls, text) => {
   return e;
 };
 
-// 見出し(h1)とタブ題を、選択中のフォルダ(プロジェクト)の名前にする。取れなければ元の「Mimamori」のまま
-function setOfficeTitle(name) {
-  const t = typeof name === 'string' && name.trim() ? name.trim().slice(0, 60) : '';
-  if (!t) return;
+// 見出し(h1)とタブ題は、フロア名(プロジェクトごとの設定値)にする。フォルダ名・プロジェクト名からは作らない
+function setFloorTitle(name) {
+  const t = typeof name === 'string' && name.trim() ? clipRedacted(redactText(name.trim()), 40) : '';
+  if (!t || document.body.dataset.title === t) return;
   document.body.dataset.title = t;
   $('#company').textContent = t;
   window.dispatchEvent(new Event('office-title'));
 }
-(async () => {
-  try {
-    const r = await fetch('/projects', { cache: 'no-store' });
-    if (!r.ok) return;
-    const list = await r.json();
-    const p = Array.isArray(list) ? (list.find((x) => x?.id === 'demo') ?? list[0]) : null;
-    setOfficeTitle(p?.folderName ?? p?.name);
-  } catch { /* 題が変えられなくても本体の表示は止めない */ }
-})();
+if (floorName) setFloorTitle(floorName);
 
 // ---------- 3D の土台 ----------
 const stage = $('#stage');
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+// スマホ(lite)では WebGL を作らない。描く先の代わりに、何もしない入れ物を置く(3D の部品はそのまま作れる)
+const renderer = lite ? nullRenderer() : new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = !lite;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 stage.appendChild(renderer.domElement);
 
@@ -121,7 +127,8 @@ controls.minZoom = 0.8;
 controls.maxZoom = 2.6;
 controls.update();
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0xe9dccb, 2.1));
+const hemi = new THREE.HemisphereLight(0xffffff, 0xf3e8d8, 2.6);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff4e6, 2.2);
 sun.position.set(9, 20, 12);
 sun.castShadow = true;
@@ -137,8 +144,11 @@ const mat = (color, extra = {}) => {
   if (!matCache.has(key)) matCache.set(key, new THREE.MeshStandardMaterial({ color, roughness: 0.85, flatShading: true, ...extra }));
   return matCache.get(key);
 };
+const envMeshes = []; // 部屋(床・壁・窓・小物)の部品。テーマで色を変える
+let envCapture = false;
 function mesh(geo, material, x = 0, y = 0, z = 0, parent = scene) {
   const m = new THREE.Mesh(geo, material);
+  if (envCapture) envMeshes.push(m);
   m.position.set(x, y, z);
   m.castShadow = true;
   m.receiveShadow = true;
@@ -146,6 +156,7 @@ function mesh(geo, material, x = 0, y = 0, z = 0, parent = scene) {
   return m;
 }
 const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+envCapture = true; // ここから「人形と机」の前までが部屋の部品
 
 // ---------- 部屋 ----------
 const ROOM = { x0: -12.5, x1: 12.5, z0: -7.5, z1: 5.6 };
@@ -222,6 +233,8 @@ for (const d of DEPTS) {
   o.position.set(...d.sign);
   tag.style.zIndex = 58; // 名札(50〜55)の下に隠れて部署名が読めなくならないよう、名札より上
   scene.add(o);
+  d.rugMesh = rug;
+  d.signObj = o; // 席の並べ直し(layoutOffice)で、空の部署の絨毯と札を隠すために持っておく
 }
 
 // 会議テーブル
@@ -244,6 +257,14 @@ function chair(x, z, rot, color, parent = scene) {
 }
 chair(-2.05, 0.9, Math.PI / 2 + 0.2, '#f6d9a8');
 chair(2.05, 0.9, -Math.PI / 2 - 0.2, '#f6d9a8');
+
+// 部屋の部品は、テーマで色を変えても他と共有しないよう、材質を複製して元の色を覚える
+envCapture = false;
+for (const m of envMeshes) {
+  const base = m.material;
+  m.material = base.clone();
+  m.userData.base = { color: '#' + base.color.getHexString(), emissive: '#' + base.emissive.getHexString(), emissiveIntensity: base.emissiveIntensity };
+}
 
 // ---------- 人形と机 ----------
 const SKIN = '#ffe1c9';
@@ -349,6 +370,7 @@ function buildSeat(seatId, cfg) {
   });
 }
 for (const [id, cfg] of Object.entries(SEATS)) buildSeat(id, cfg);
+for (const a of avatars.values()) a.baseCfg = { ...a.cfg }; // 元の席の位置(席の並べ直しで元に戻せるように)
 // 作業中の人の足元に、担当色の光の輪を出す(3D の中でパッと見で分かるように)
 for (const [id, a] of avatars) {
   if (id === 'president') continue;
@@ -473,7 +495,7 @@ const AISLE_SEATS = new Set(['report-writer', 'video-producer', 'numbers-checker
 // 席 -> 会議の立ち位置までの折れ線。奥の列は、隣の机との隙間から通路へ出る。それ以外の席は、椅子の後ろへ出てから円周へ向かう。
 // 席にいる人は全員(開発部・調査部も)集まる
 function planMeetingPaths() {
-  const guests = [...avatars.entries()].filter(([id]) => id !== 'bucho' && id !== 'president');
+  const guests = [...avatars.entries()].filter(([id, a]) => id !== 'bucho' && id !== 'president' && a.root.visible); // 名簿にない(隠れている)席は集まらない
   const step = 360 / (guests.length + 1);
   const slots = Array.from({ length: guests.length + 1 }, (_, j) => j * step);
   let far = 0; // 部長の向かい側(180度)に最も近い1つは部長用に空ける
@@ -640,10 +662,13 @@ const REPORT_MS = 3000;
 const REPORT_MAX_MS = 25000;
 /** @type {{ phase: 'walk' | 'listen' | 'back', until: number, text: string, startedAt: number } | null} */
 let reporting = null;
-const clipHead = (t, n = 24) => { const u = [...String(t ?? '').replace(/\s+/g, ' ').trim()]; return u.length > n ? `${u.slice(0, n).join('')}…` : u.join(''); };
+const clipHead = (t, n = 24) => clipRedacted(String(t ?? '').replace(/\s+/g, ' ').trim(), n, { ellipsis: '…' });
 
 // ---------- 画面サイズと視点 ----------
-const LABEL_PAD = 30;
+// 手前の部署名の札(アクセス審査部・会議室など)は、視点の枠(VIEW_H)の下端より約2単位下に付き、札の文字の高さもある。
+// 枠の下に、世界の長さ LABEL_BELOW と画面の長さ LABEL_PAD を空ける(30px だけでは札の下半分が指示欄に隠れていた)
+const LABEL_BELOW = 2.2;
+const LABEL_PAD = 14;
 function layout() {
   const mobile = mobileMq.matches;
   // スマホは画面上部の固定枠(#stage)いっぱいに、PC は全画面に描く
@@ -653,7 +678,8 @@ function layout() {
   labels.setSize(w, h);
   controls.enablePan = mobile; // 指2本で動かして、一部を拡大して見られるように
   if (mobile) {
-    const sm = Math.min(w / VIEW_W, h / VIEW_H);
+    const zoomed = stage.classList.contains('zoomed'); // タップで拡大した表示(下の mobile.js が切り替える)
+    const sm = Math.min(w / VIEW_W, h / VIEW_H) * (zoomed ? 2.2 : 1);
     Object.assign(camera, { left: -w / 2 / sm, right: w / 2 / sm, top: h / 2 / sm, bottom: -h / 2 / sm });
     camera.clearViewOffset();
     camera.updateProjectionMatrix();
@@ -667,19 +693,30 @@ function layout() {
   if (x1 - x0 < 360) { x0 = 0; x1 = w; }
   const y0 = board.bottom + 6;
   const ib = $('#inbox');
-  // 部屋の下端の部署ラベル(アクセス審査部・会議室など)は床の外へ出るので、その分の余白を足す
   const y1 = (ib.hidden ? h - 4 : Math.min(h - 4, ib.getBoundingClientRect().top - 4)) - LABEL_PAD;
-  const s = Math.min((x1 - x0) / VIEW_W, (y1 - y0) / VIEW_H);
+  const s = Math.min((x1 - x0) / VIEW_W, (y1 - y0) / (VIEW_H + LABEL_BELOW));
+  // 枠の中心は、下に札の分を残した空き領域の中央(横幅で大きさが決まって縦に余りがあっても、札が下にはみ出さない)
+  const cy = (y0 + y1 - LABEL_BELOW * s) / 2;
   Object.assign(camera, { left: -w / 2 / s, right: w / 2 / s, top: h / 2 / s, bottom: -h / 2 / s });
   // 重ね表示に隠れない空き領域の中心へ、画面上の中心をずらす
   // 左の指示パネルの下に部屋の左の壁・床の端が潜りやすいので、右の余白(部屋の右奥は何も無い)があるぶんだけ右へ寄せる
   const bias = THREE.MathUtils.clamp((x1 - x0) / 2 / s - 14.5, 0, 2.2) * s;
-  camera.setViewOffset(w, h, -((x0 + x1) / 2 + bias - w / 2), -((y0 + y1) / 2 - h / 2), w, h);
+  camera.setViewOffset(w, h, -((x0 + x1) / 2 + bias - w / 2), -(cy - h / 2), w, h);
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', layout);
+window.addEventListener('mimamori:stage-zoom', () => { controls.reset(); layout(); }); // 拡大を出入りするとき、視点を初期位置へ戻す
 mobileMq.addEventListener('change', layout);
 layout();
+// 窓の大きさが変わらなくても空き領域は変わる(指示欄に状態の行が増える・確認待ちの赤い帯 has-attn が出る)。
+// 取り直さないと、部屋の下端の部署名が指示欄の裏に入っていた
+if (!lite && typeof ResizeObserver === 'function') {
+  const ro = new ResizeObserver(() => layout());
+  for (const sel of ['#inbox', '#board', '#hud', '#feed']) { const e = $(sel); if (e) ro.observe(e); }
+  const mo = new MutationObserver(() => layout());
+  mo.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  S.onDispose(() => { ro.disconnect(); mo.disconnect(); });
+}
 
 // ---------- 状態 ----------
 let current = { members: [], nicknames: {}, board: [], counters: { tools: 0, delegates: 0, startedAt: null }, log: [] };
@@ -734,10 +771,444 @@ let nextDoneAt = 0; // 次の完了を見せてよい時刻(全担当をまた�
 const doneGap = () => (mobileMq.matches ? 2000 : 900);
 const shownStatus = (m) => (m.status === 'done' && (Date.now() > (doneUntil.get(m.seat) ?? 0) || Date.now() < (doneFrom.get(m.seat) ?? 0)) ? 'idle' : m.status);
 
+// 名簿にない席(人形・机・名札)は隠す。プロジェクトやフォルダを変えると、社員の構成が変わって見える。社長室は常に出す
+function showRosterSeats(members) {
+  if (!members.length) return; // 名簿がまだ届いていない間は、何も隠さない
+  const present = new Set(members.map((m) => aid(m.seat)));
+  for (const [id, a] of avatars) {
+    const on = present.has(id) || id === 'president';
+    a.root.visible = on;
+    a.tagObj.visible = on;
+    a.bubbleWrap.style.display = on ? '' : 'none';
+  }
+}
+
+// 席の並べ方。部長以外が15人までの名簿は、机を3つの列(会議テーブルの左右・奥・手前)にそろえて並べ直し、
+// 空の部署の絨毯・札は隠す。奥の列は通路へ出る席(AISLE_SEATS)、テーブル横と手前の列は椅子の後ろへ出る席。
+// 席が増えすぎる名簿(15人より多い)だけは、元の部署ごとの配置のまま
+const FULL_LAYOUT_MIN = 16; // 部長以外がこの人数以上なら、元の配置
+const MID_SLOTS = [-4.3, 5.3, -7.3, 8.5, -10.3, 11.4]; // z=1.0。会議テーブルの左右(内側から)
+const BACK_SLOTS = [-5.6, 3.4, -9.4, 6.9, 10.4]; // z=-4.5。社長室の左右(内側から)
+const FRONT_SLOTS = [-2.8, 11.05, -5.8, -8.8]; // z=3.7。手前の列(会議室のガラスと本棚を避ける。内側から)
+const AISLE_BASE = new Set(AISLE_SEATS);
+const rowRugs = [];
+let layoutSig = '';
+// 席の位置が変わったので、席から会議・レビューへ歩く道を作り直す(作り置きの道は元の席が起点)
+function replanWalks() {
+  for (const [id, a] of avatars) {
+    if (id === 'bucho' || id === 'president') continue;
+    a.mtC = null; a.rvC = null; a.rvOn = false; a.rvKind = null; a.rvStartFresh = false;
+  }
+  rvSlot.clear();
+  planMeetingPaths();
+}
+function layoutOffice(ids, hasRoster) {
+  const sig = `${hasRoster}|${ids.join(',')}`;
+  if (sig === layoutSig) return;
+  layoutSig = sig;
+  for (const r of rowRugs.splice(0)) { scene.remove(r); r.geometry.dispose(); }
+  const compact = hasRoster && ids.length < FULL_LAYOUT_MIN; // 名簿がまだ届いていない間は、元のまま
+  // 元の位置へ戻す
+  AISLE_SEATS.clear();
+  for (const s of AISLE_BASE) AISLE_SEATS.add(s);
+  for (const a of avatars.values()) { a.cfg = { ...a.baseCfg }; a.root.position.set(a.cfg.x, 0, a.cfg.z); }
+  DEPTS.forEach((d, i) => { const on = !compact || i === 0; d.rugMesh.visible = on; d.signObj.visible = on; });
+  if (!compact) { replanWalks(); return; }
+  const nMid = ids.length <= 4 ? ids.length : ids.length <= 8 ? 4 : 6;
+  const nBack = Math.min(BACK_SLOTS.length, ids.length - nMid);
+  const nFront = Math.min(FRONT_SLOTS.length, ids.length - nMid - nBack);
+  const mid = MID_SLOTS.slice(0, nMid).sort((p, q) => p - q).map((x) => ({ x, z: 0.5, aisle: false }));
+  const back = BACK_SLOTS.slice(0, nBack).sort((p, q) => p - q).map((x) => ({ x, z: -4.5, aisle: true }));
+  const front = FRONT_SLOTS.slice(0, nFront).sort((p, q) => p - q).map((x) => ({ x, z: 4.0, aisle: false, tagZ: 1.45 }));
+  const slots = [...mid, ...back, ...front];
+  ids.forEach((id, i) => {
+    const a = avatars.get(id);
+    const s = slots[i];
+    if (!a || !s) return;
+    const { x, z, aisle } = a.cfg.table ? { x: a.cfg.x, z: a.cfg.z, aisle: false } : s;
+    a.cfg = { ...a.baseCfg, x, z, straight: false, lift: (i % 2) * 1.6, tagX: undefined, tagZ: s.tagZ, bdx: undefined }; // 隣どうしの吹き出しが重ならないよう、交互に高さをずらす
+    a.root.position.set(x, 0, z);
+    if (aisle) AISLE_SEATS.add(id); else AISLE_SEATS.delete(id);
+  });
+  replanWalks();
+  // 列ごとの絨毯(テーブルの左右で分ける。会議テーブルの丸い絨毯と重ねない)
+  for (const [row, depth, dz] of [[mid, 3.0, 0.3], [back, 3.6, 0.5], [front, 2.4, 0.3]]) {
+    for (const side of [row.filter((s) => s.x < 0), row.filter((s) => s.x > 0)]) {
+      if (!side.length) continue;
+      const x0 = Math.min(...side.map((s) => s.x)) - 1.8;
+      const x1 = Math.max(...side.map((s) => s.x)) + 1.8;
+      const r = mesh(box(x1 - x0, 0.04, depth), new THREE.MeshStandardMaterial({ color: rugColor(), roughness: 0.85, flatShading: true }), (x0 + x1) / 2, 0.03, side[0].z + dz);
+      r.castShadow = false;
+      rowRugs.push(r);
+    }
+  }
+}
+
+// ---------- オフィスの雰囲気(テーマ) ----------
+// フォルダごとに床・壁・窓・小物の色と照明、会社の看板を変え、別の会社に見せる。元から設定された既定のフォルダは 'default'(従来のまま)。
+// 色は、部屋を作った時点の元の色(userData.base)から計算する。人形・机の色は変えない
+const ROLE_BY_COLOR = { '#e8d6c3': 'floorBase', '#f7eee3': 'floor', '#efe2d3': 'floorLine', '#fbf6ef': 'wall', '#f6efe7': 'wallSide', '#e9d9c6': 'trim', '#cfe7f6': 'glass' };
+const THEMES = {
+  wood: { floorBase: '#8a5c34', floor: '#d2a674', floorLine: '#bd8f5c', wall: '#ecd3ab', trim: '#8a5c34', glass: '#ffe6bf', glassE: 0.2, grade: { h: 8, s: 1.05, l: 0.97, dl: 0 }, hemi: ['#fff1da', '#b98d62', 2.0], sun: ['#ffd9a8', 2.4] },
+  night: { floorBase: '#181b30', floor: '#2a2f52', floorLine: '#383e6c', wall: '#363b63', trim: '#14172b', glass: '#5fd8ff', glassE: 0.9, grade: { h: -25, s: 1.15, l: 0.6, dl: 0 }, hemi: ['#8f9dff', '#23264a', 0.9], sun: ['#a58bff', 1.0] },
+  sea: { floorBase: '#c6b184', floor: '#f4e8cc', floorLine: '#e6d8b4', wall: '#d5eff4', trim: '#5fb7cc', glass: '#b4ecff', glassE: 0.35, grade: { h: 20, s: 1.0, l: 1.0, dl: 0 }, hemi: ['#f2fcff', '#a9d4de', 2.2], sun: ['#fff8e6', 2.3] },
+  washitsu: { floorBase: '#6b4a2f', floor: '#d8d19f', floorLine: '#c4bb85', wall: '#efe5cf', trim: '#5b3d26', glass: '#f4ecd2', glassE: 0.15, grade: { h: 15, s: 0.6, l: 0.97, dl: 0 }, hemi: ['#fff3dd', '#c8b58f', 2.0], sun: ['#ffeccc', 2.1] },
+  forest: { floorBase: '#6f8f5e', floor: '#dfe9d0', floorLine: '#cddcbb', wall: '#c8dec1', trim: '#6f9a63', glass: '#d9f7d0', glassE: 0.3, grade: { h: -10, s: 1.1, l: 1.0, dl: 0 }, hemi: ['#effff0', '#a7c79a', 2.1], sun: ['#f4ffd9', 2.1] },
+  sunset: { floorBase: '#b4694b', floor: '#f1d5c4', floorLine: '#e3bfa9', wall: '#f8cdb3', trim: '#c9704f', glass: '#ffd0a0', glassE: 0.55, grade: { h: -20, s: 1.1, l: 1.0, dl: 0 }, hemi: ['#ffd9c0', '#c98a74', 1.9], sun: ['#ff9d5c', 2.6] },
+};
+const DEFAULT_LIGHTS = { hemi: [hemi.color.clone(), hemi.groundColor.clone(), hemi.intensity], sun: [sun.color.clone(), sun.intensity] };
+function gradeColor(hex, g) {
+  const c = new THREE.Color(hex);
+  const hsl = c.getHSL({});
+  return c.setHSL((hsl.h + g.h / 360 + 1) % 1, Math.min(1, hsl.s * g.s), Math.max(0, Math.min(1, hsl.l * g.l + g.dl)));
+}
+let themeId = 'default';
+const PREVIEW_THEME = new URLSearchParams(location.search).get('theme'); // ?theme=night のように付けると、そのテーマを確認用に固定する
+const rugColor = () => (THEMES[themeId] ? gradeColor('#ece6f7', THEMES[themeId].grade) : new THREE.Color('#ece6f7'));
+// 会社の看板(左の奥の壁。既定のテーマでは出さない)
+const companySign = (() => {
+  const d = el('div', 'company-sign');
+  const o = new CSS2DObject(d);
+  o.position.set(-10.2, 4.45, ROOM.z0 + 0.4);
+  o.visible = false;
+  d.style.zIndex = 57;
+  scene.add(o);
+  return { d, o };
+})();
+function applyTheme(id, company) {
+  const t = THEMES[id] ?? null;
+  const key = t ? id : 'default';
+  const name = typeof company === 'string' ? company : '';
+  companySign.d.textContent = name;
+  companySign.o.visible = !!t && !!name;
+  if (key === themeId) return;
+  themeId = key;
+  document.documentElement.dataset.theme = key;
+  for (const m of envMeshes) {
+    const b = m.userData.base;
+    if (!b) continue;
+    const role = ROLE_BY_COLOR[b.color];
+    let c = b.color;
+    if (t) c = role === 'wallSide' ? gradeColor(t.wall, { h: 0, s: 1, l: 0.97, dl: 0 }) : role && t[role] ? t[role] : gradeColor(b.color, t.grade);
+    m.material.color.set(c);
+    if (role === 'glass') { m.material.emissive.set(t ? t.glass : b.emissive); m.material.emissiveIntensity = t ? t.glassE : b.emissiveIntensity; }
+  }
+  const L = t ? { hemi: [new THREE.Color(t.hemi[0]), new THREE.Color(t.hemi[1]), t.hemi[2]], sun: [new THREE.Color(t.sun[0]), t.sun[1]] } : DEFAULT_LIGHTS;
+  hemi.color.copy(L.hemi[0]); hemi.groundColor.copy(L.hemi[1]); hemi.intensity = L.hemi[2];
+  sun.color.copy(L.sun[0]); sun.intensity = L.sun[1];
+  for (const r of rowRugs) r.material.color.copy(rugColor());
+}
+
+// ---------- 出社ラッシュ(判定は arrival.js。ここは人形・机・画面の見た目への差し込みだけ) ----------
+// 画面に出す文字は、固定文言・人数・名簿の愛称(伏せ字を通す)だけ。パス・コマンド・指示文は出さない
+const FX_KEY = 'mimamori.arrivalFx';
+let fxMode = 'standard'; // 'standard'(標準) | 'calm'(控えめ: 帯・紙吹雪・カメラ移動なし)
+try { if (localStorage.getItem(FX_KEY) === 'calm') fxMode = 'calm'; } catch { /* 保存できなくても動く */ }
+const fxFull = () => fxMode === 'standard' && !REDUCED_MOTION;
+const LAMP_OFF = '#8f8a9c';
+const LAMP_ON = '#ffd36b';
+const FADE_S = 0.3;
+const FLAG_MS = 1500;
+const ENTRANCE = { x: ROOM.x0 + 0.8, z: AISLE_Z }; // 入口側の床端(通路の高さ)
+
+const arrCss = document.createElement('style');
+arrCss.textContent = `
+.arr-hud{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:70;display:flex;flex-direction:column;align-items:center;gap:4px;pointer-events:none;max-width:calc(100% - 16px);}
+.arr-row{position:relative;display:flex;align-items:center;gap:8px;padding:3px 12px;border-radius:999px;background:rgba(255,255,255,.93);border:1px solid rgba(120,100,160,.25);box-shadow:0 2px 8px rgba(80,60,120,.15);font-size:13px;font-weight:bold;color:#4a4360;white-space:nowrap;}
+.arr-row.hint{font-weight:normal;font-size:12px;color:#6f6880;}
+.arr-dots{display:flex;gap:3px;}
+.arr-dot{width:9px;height:9px;border-radius:50%;background:#d8d3e2;transition:background .3s;}
+.arr-dot.on{background:var(--c,#f2c879);}
+.arr-dots.small{gap:2px;}.arr-dots.small .arr-dot{width:6px;height:6px;}
+.arr-plus{position:absolute;right:8px;top:-12px;font-weight:bold;color:#e0803a;animation:arr-pop 1s ease-out forwards;}
+@keyframes arr-pop{0%{transform:translateY(8px) scale(.5);opacity:0}25%{transform:translateY(-4px) scale(1.4);opacity:1}55%{transform:translateY(0) scale(1)}100%{transform:translateY(-10px);opacity:0}}
+.arr-sub{display:flex;align-items:center;gap:6px;font-size:11px;color:#6f6880;}
+.arr-end{background:rgba(255,255,255,.93);padding:2px 10px;border-radius:999px;border:1px solid rgba(120,100,160,.2);font-weight:bold;color:#4a4360;}
+.arr-mode{pointer-events:auto;font:inherit;font-size:10px;padding:1px 7px;border-radius:999px;border:1px solid rgba(120,100,160,.35);background:rgba(255,255,255,.85);color:#6f6880;cursor:pointer;}
+.arr-band{padding:5px 22px;border-radius:12px;font-size:20px;font-weight:bold;letter-spacing:.08em;color:#fff;background:linear-gradient(90deg,#e0803a,#f2a65a);box-shadow:0 4px 14px rgba(224,128,58,.45);animation:arr-band 2.4s ease-out forwards;white-space:nowrap;}
+.arr-band.full{background:linear-gradient(90deg,#c9a227,#f2d36b);color:#4a3a10;}
+@keyframes arr-band{0%{transform:scale(.6);opacity:0}12%{transform:scale(1.08);opacity:1}20%{transform:scale(1)}85%{opacity:1}100%{opacity:0}}
+.arr-confetti{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:75;}
+.arr-confetti i{position:absolute;top:-12px;width:8px;height:12px;opacity:0;animation:arr-fall 2s ease-in forwards;}
+@keyframes arr-fall{0%{transform:translateY(0) rotate(0);opacity:1}100%{transform:translateY(105vh) rotate(540deg);opacity:.9}}
+.tag.arr-absent{filter:grayscale(1);opacity:.6;}
+.arr-flag{display:none;padding:2px 9px;border-radius:10px;background:#fff6dc;border:2px solid #f2c879;color:#8a5a10;font-size:13px;font-weight:bold;white-space:nowrap;z-index:140;box-shadow:0 2px 6px rgba(80,60,20,.25);transform:translateY(-6px);}
+@media (prefers-reduced-motion: reduce){.arr-plus,.arr-band,.arr-confetti i{animation:none}.arr-confetti{display:none}}
+`;
+document.head.append(arrCss);
+
+const arrHud = el('div', 'arr-hud');
+const arrRow = el('div', 'arr-row');
+const arrSub = el('div', 'arr-sub');
+const arrBandBox = el('div');
+const arrModeBtn = el('button', 'arr-mode');
+arrModeBtn.type = 'button';
+arrModeBtn.addEventListener('click', () => {
+  fxMode = fxMode === 'standard' ? 'calm' : 'standard';
+  try { localStorage.setItem(FX_KEY, fxMode); } catch { /* 保存できなくても動く */ }
+  paintArrivalHud();
+});
+arrHud.append(arrRow, arrBandBox, arrSub);
+stage.append(arrHud);
+
+// 席ごとの仕掛け: 人形ごとに材質を分けて(色ごとに共有されているため)透明度を変えられるようにし、机のランプと「出社!」の札を付ける
+const lampGeo = new THREE.SphereGeometry(0.11, 10, 8);
+const glowGeo = new THREE.CircleGeometry(0.6, 20);
+for (const [id, a] of avatars) {
+  if (id === 'bucho' || id === 'president') continue;
+  a.fadeMats = [];
+  a.body.traverse((o) => { if (o.isMesh) { o.material = o.material.clone(); a.fadeMats.push(o.material); } });
+  Object.assign(a, { alpha: 1, absent: false, absentText: ARRIVAL_TEXT.absent, arr: null, flagUntil: 0, flagPending: false, lampOn: null });
+  const lx = 0.55;
+  const lz = a.cfg.table ? 0.75 : 1.2;
+  a.lampMat = new THREE.MeshBasicMaterial({ color: LAMP_OFF });
+  const lamp = new THREE.Mesh(lampGeo, a.lampMat);
+  lamp.position.set(lx, 1.2, lz);
+  a.root.add(lamp);
+  const glow = new THREE.Mesh(glowGeo, new THREE.MeshBasicMaterial({ color: LAMP_ON, transparent: true, opacity: 0.28, depthWrite: false }));
+  glow.rotation.x = -Math.PI / 2;
+  glow.position.set(lx, 1.075, lz);
+  glow.visible = false;
+  a.root.add(glow);
+  a.lampGlow = glow;
+  a.flag = el('div', 'arr-flag', ARRIVAL_TEXT.flag);
+  const fo = new CSS2DObject(a.flag);
+  fo.center.set(0.5, 1);
+  fo.position.set(0, 2.55 + (a.cfg.lift ?? 0), 0);
+  a.body.add(fo);
+}
+function paintAlpha(a) {
+  const solid = a.alpha >= 1;
+  for (const m of a.fadeMats) {
+    if (m.transparent === solid) { m.transparent = !solid; m.needsUpdate = true; }
+    m.opacity = solid ? 1 : a.alpha;
+  }
+}
+// 毎フレーム: フェード・机のランプ・「出社!」の札
+function stepPresence(a, dt) {
+  const target = a.absent ? 0 : 1;
+  if (a.alpha !== target) {
+    a.alpha = target > a.alpha ? Math.min(1, a.alpha + dt / FADE_S) : Math.max(0, a.alpha - dt / FADE_S);
+    paintAlpha(a);
+  }
+  a.body.visible = a.alpha > 0.001;
+  const on = !a.absent && !a.arr && (!a.chain || a.s <= 0.01);
+  if (on !== a.lampOn) {
+    a.lampOn = on;
+    a.lampMat.color.set(on ? LAMP_ON : LAMP_OFF);
+    a.lampGlow.visible = on;
+    if (on && a.flagPending) { a.flagPending = false; a.flagUntil = performance.now() + FLAG_MS; }
+  }
+  a.flag.style.display = performance.now() < a.flagUntil ? 'block' : 'none';
+}
+// 入口の床端から部長席の横(指示を受ける位置)へ歩く。そこから自席へ戻るのは、既存の「指示を受けに行く」動きに任せる
+function stepArrival(a, dt) {
+  const w = a.arr;
+  w.s += WALK_SPEED * dt;
+  if (w.s >= w.len) { a.arr = null; return null; }
+  let k = 1;
+  while (k < w.cum.length - 1 && w.cum[k] < w.s) k++;
+  const p0 = w.chain[k - 1];
+  const p1 = w.chain[k];
+  const f = THREE.MathUtils.clamp((w.s - w.cum[k - 1]) / Math.max(1e-6, w.cum[k] - w.cum[k - 1]), 0, 1);
+  return { x: p0.x + (p1.x - p0.x) * f, z: p0.z + (p1.z - p0.z) * f, face: Math.atan2(p1.x - p0.x, p1.z - p0.z) };
+}
+function beginArrivalWalk(id) {
+  const a = avatars.get(id);
+  if (!a?.fadeMats || !a.chain || REDUCED_MOTION || a.s > 0.01) return;
+  const now = Date.now();
+  asHold.set(id, { startedAt: now, arrivedAt: null });
+  lastAssignAt.set(id, now);
+  updateReview(false);
+  let pts;
+  if (rvSlot.has(id) && a.rvKind === 'seat' && a.rvC) {
+    const slot = RV_SLOTS[rvSlot.get(id)];
+    pts = [ENTRANCE, { x: slot.x, z: AISLE_Z }, slot];
+    a.rvStartFresh = true; // 経路に切り替わった瞬間に部長席の横にいる扱い(見た目は a.arr が入口から歩かせる)
+  } else {
+    asHold.delete(id); // 席が空いていない・部長が会議室にいる: 自席へ直接歩く
+    updateReview(false);
+    pts = [ENTRANCE, ...toAisle(id, a).reverse()];
+  }
+  a.arr = { ...chainOf(pts, BUCHO_SEAT), s: 0 };
+}
+
+let arrTracker = null;
+let arrTotal = -1;
+let arrServerN = 0;
+let arrSilentNext = true;
+let arrLastSnap = null;
+let arrOrder = []; // 出社した順の席(●の色と愛称)
+let arrRes = null; // 直近の判定結果
+let camFx = null;
+let bandTimer = null;
+let hudKey = '';
+
+// PC は上の案件ボードの下・左右パネルの間の空き領域の上端中央に置く(layout() と同じ基準)。スマホは3D枠の上端中央
+function placeArrivalHud() {
+  if (mobileMq.matches) { Object.assign(arrHud.style, { top: '6px', left: '50%' }); return; }
+  const bd = $('#board').getBoundingClientRect();
+  const hd = $('#hud').getBoundingClientRect();
+  const fd = $('#feed').getBoundingClientRect();
+  let x0 = hd.right + 6;
+  let x1 = fd.left - 6;
+  if (x1 - x0 < 360) { x0 = 0; x1 = window.innerWidth; }
+  Object.assign(arrHud.style, { top: `${Math.round(bd.bottom + 4)}px`, left: `${Math.round((x0 + x1) / 2)}px` });
+}
+window.addEventListener('resize', placeArrivalHud);
+function paintArrivalHud() {
+  placeArrivalHud();
+  arrModeBtn.textContent = fxMode === 'standard' ? '演出: 標準' : '演出: 控えめ';
+  arrModeBtn.title = '出社の演出を切り替えます(標準 / 控えめ)';
+  const n = arrRes?.arrivedCount ?? 0;
+  const total = arrRes?.total ?? 0;
+  const key = `${n}/${total}/${arrOrder.join(',')}`;
+  if (hudKey !== key) {
+    hudKey = key;
+    arrRow.replaceChildren();
+    arrRow.classList.toggle('hint', n === 0 || total === 0);
+    if (n === 0 || total === 0) arrRow.append(el('span', null, ARRIVAL_TEXT.idleHint));
+    else {
+      arrRow.append(el('span', null, counterText(n, total)));
+      const dots = el('span', `arr-dots${total > 16 ? ' small' : ''}`);
+      for (let i = 0; i < total; i++) {
+        const d = el('i', i < n ? 'arr-dot on' : 'arr-dot');
+        const seat = arrOrder[i];
+        if (i < n && seat) {
+          d.style.setProperty('--c', colorOfSeat(seat));
+          const m = current.members.find((x) => x.seat === seat);
+          if (m) d.title = redactText(seatNick(m));
+        }
+        dots.append(d);
+      }
+      arrRow.append(dots);
+    }
+  }
+  const closing = arrRes && arrRes.arrivalsTotal > 0 && arrRes.present === 0;
+  arrSub.replaceChildren(...(closing ? [el('span', 'arr-end', closingText(arrRes.arrivalsTotal))] : []), arrModeBtn);
+}
+function popPlus() {
+  const p = el('span', 'arr-plus', '+1');
+  arrRow.append(p);
+  setTimeout(() => p.remove(), 1100);
+}
+function showBand(text, kind) {
+  arrBandBox.replaceChildren(el('div', `arr-band ${kind}`, text));
+  clearTimeout(bandTimer);
+  bandTimer = setTimeout(() => arrBandBox.replaceChildren(), 2500);
+}
+function confetti() {
+  const box = el('div', 'arr-confetti');
+  const colors = ['#f2c879', '#6fb3e0', '#5fbf7d', '#ee8f7a', '#b6a4e6', '#7fd0d8'];
+  for (let i = 0; i < 40; i++) {
+    const c = el('i');
+    c.style.left = `${Math.round(Math.random() * 100)}%`;
+    c.style.background = colors[i % colors.length];
+    c.style.animationDelay = `${(Math.random() * 0.5).toFixed(2)}s`;
+    c.style.animationDuration = `${(1.4 + Math.random() * 0.6).toFixed(2)}s`;
+    box.append(c);
+  }
+  stage.append(box);
+  setTimeout(() => box.remove(), 2300);
+}
+function setPresent(a, here, silent, seat) {
+  if (!a?.fadeMats) return;
+  a.absentText = arrTracker.hasArrived(seat) ? ARRIVAL_TEXT.left : ARRIVAL_TEXT.absent;
+  if (here && a.absent) {
+    a.absent = false;
+    a.alpha = silent ? 1 : 0;
+    a.flagPending = !silent;
+    paintAlpha(a);
+  } else if (!here && !a.absent) a.absent = true;
+  a.tagObj.element.classList.toggle('arr-absent', a.absent);
+}
+function resetArrivalVisuals() {
+  arrOrder = []; arrRes = null; hudKey = '';
+  for (const a of avatars.values()) if (a.fadeMats) { a.arr = null; a.flagUntil = 0; a.flagPending = false; }
+}
+// 席の状態(snap.members / snap.stats)から出社を判定し、見た目へ反映する。applySnapshot と、時間で退勤を判定する定期処理から呼ぶ
+function arrivalSync(snap, fresh) {
+  const members = (snap.members ?? []).filter((m) => m.seat !== 'bucho');
+  const total = members.length;
+  const stats = snap.stats && typeof snap.stats === 'object' ? snap.stats : null;
+  const srvN = Number.isFinite(stats?.arrivals) ? stats.arrivals : 0;
+  if (!arrTracker || total !== arrTotal || srvN < arrServerN) { // 名簿が変わった・新しいセッション
+    resetArrivalVisuals();
+    arrTotal = total;
+    arrSilentNext = true;
+    arrTracker = createArrivalTracker({ rosterSize: total });
+  }
+  arrServerN = srvN;
+  const served = new Set(Array.isArray(stats?.arrivedSeats) ? stats.arrivedSeats.filter((x) => typeof x === 'string') : []);
+  const silent = fresh || arrSilentNext;
+  arrSilentNext = false;
+  const seats = members.map((m) => {
+    const id = aid(m.seat);
+    return { id: m.seat, state: m.status, meeting: atMeeting(id), reviewing: rvWanted.has(id), hold: asHold.has(id), arrived: served.has(m.seat) };
+  });
+  const res = arrTracker.onSnapshot(seats, Date.now(), { silent });
+  arrRes = res;
+  for (const m of members) setPresent(avatars.get(aid(m.seat)), arrTracker.isPresent(m.seat), silent, m.seat);
+  if (silent) arrOrder = members.filter((m) => arrTracker.hasArrived(m.seat)).map((m) => m.seat);
+  let walked = false;
+  for (const seat of res.arrived) {
+    arrOrder.push(seat);
+    if (avatars.get(aid(seat))?.fadeMats) { beginArrivalWalk(aid(seat)); walked = true; }
+    popPlus();
+  }
+  if (res.rush && fxFull()) {
+    showBand(ARRIVAL_TEXT.rush, 'rush');
+    camFx = { t0: performance.now(), z1: camFx ? camFx.z1 : camera.zoom };
+    camera.zoom = camFx.z1 * 0.9;
+    camera.updateProjectionMatrix();
+  }
+  if (res.full && fxFull()) { showBand(ARRIVAL_TEXT.full, 'full'); confetti(); }
+  paintArrivalHud();
+  if (walked) renderAvatars();
+}
+function arrivalTick() {
+  if (arrLastSnap) arrivalSync(arrLastSnap, false);
+}
+// 他の施策(動画・SNS用の画像など)が使う口: 吹き出し・名札・看板を一時的に隠し、いまの3Dを画像(data URL)にする
+window.mimamori = {
+  capture3D({ width, height } = {}) {
+    const hidden = [];
+    scene.traverse((o) => { if (o instanceof CSS2DObject && o.visible) { o.visible = false; hidden.push(o); } });
+    const prevSize = renderer.getSize(new THREE.Vector2());
+    const pr = renderer.getPixelRatio();
+    const saved = { left: camera.left, right: camera.right, top: camera.top, bottom: camera.bottom };
+    try {
+      if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
+        const hC = camera.top - camera.bottom;
+        const wC = camera.right - camera.left;
+        const cx = (camera.left + camera.right) / 2;
+        const cy = (camera.top + camera.bottom) / 2;
+        const [nw, nh] = width / height > wC / hC ? [hC * (width / height), hC] : [wC, wC / (width / height)];
+        Object.assign(camera, { left: cx - nw / 2, right: cx + nw / 2, top: cy + nh / 2, bottom: cy - nh / 2 });
+        camera.clearViewOffset();
+        renderer.setPixelRatio(1);
+        renderer.setSize(width, height, false);
+      }
+      camera.updateProjectionMatrix();
+      renderer.render(scene, camera);
+      return renderer.domElement.toDataURL('image/png');
+    } finally {
+      for (const o of hidden) o.visible = true;
+      renderer.setPixelRatio(pr);
+      Object.assign(camera, saved);
+      renderer.setSize(prevSize.x, prevSize.y);
+      layout();
+    }
+  },
+};
+
 function applySnapshot(snap, fresh) {
   if (!snap) return;
   if (fresh) seen.clear();
   mapSeats(snap.members ?? []);
+  showRosterSeats(snap.members ?? []);
+  applyTheme(PREVIEW_THEME && THEMES[PREVIEW_THEME] ? PREVIEW_THEME : snap.theme, snap.company || (PREVIEW_THEME ? 'プレビュー株式会社' : ''));
+  layoutOffice((snap.members ?? []).filter((m) => m.seat !== 'bucho').map((m) => aid(m.seat)).filter((id) => avatars.has(id) && id !== 'president'), (snap.members ?? []).length > 0);
   for (const m of snap.members ?? []) {
     const prev = seen.get(m.seat);
     if (m.status === 'done' && prev?.status !== 'done') { let at = Date.now(); if (m.seat !== 'bucho') { at = Math.max(at, nextDoneAt); nextDoneAt = at + doneGap(); } doneFrom.set(m.seat, at); doneUntil.set(m.seat, at + DONE_SHOW_MS); if (m.seat !== 'bucho') lastDoneId = aid(m.seat); }
@@ -767,6 +1238,8 @@ function applySnapshot(snap, fresh) {
     if (fresh && b.chain) b.s = b.len; // 画面を開き直したときは、歩かず最初から社長室にいる
   }
   renderPresident();
+  arrLastSnap = snap;
+  arrivalSync(snap, fresh);
 }
 
 // ---------- 社長の指示(一覧。最新が上。instructions が無い古いサーバーは instruction 1件の表示) ----------
@@ -795,7 +1268,7 @@ function renderInstructions(snap) {
     meta.append(el('span', 'in-badge', IN_BADGE[r.status] ?? '作業中'), el('span', '', `${fmtTime(r.ts)} ${r.source === 'office' ? '画面から' : 'ターミナル'}`.trim()));
     let text = String(r.text ?? '');
     if (cur && one?.text && (one.ts === r.ts || list.length === 1)) text = one.text;
-    else text = [...text].slice(0, 100).join('');
+    else text = clipRedacted(text, 100);
     li.append(meta, el('p', 'in-text', text));
     return li;
   }));
@@ -838,6 +1311,7 @@ function renderInbox(inbox) {
       const note = el('span', 'ib-howto', how); note.hidden = true;
       h.addEventListener('click', () => { note.hidden = !note.hidden; });
       st.append(h, note);
+      st.append(el('span', 'ib-keep', '部長が待ち受けを再開するまで、送った指示は溜まります(消えません)'));
     }
     if (ibInfo.pending > 0) st.append(el('span', 'sent', `送信済み(部長の受け取り待ち ${ibInfo.pending} 件)`));
   }
@@ -847,7 +1321,7 @@ function ibShowError(msg) { ibError.textContent = msg; ibError.hidden = !msg; la
 function ibResize() {
   ibText.style.height = 'auto';
   const lh = parseFloat(getComputedStyle(ibText).lineHeight) || 21;
-  ibText.style.height = `${Math.min(ibText.scrollHeight, lh * 3 + 10)}px`;
+  ibText.style.height = `${Math.min(ibText.scrollHeight, lh * 6 + 10)}px`;
   layout();
 }
 async function ibSubmit() {
@@ -872,11 +1346,21 @@ ibForm.addEventListener('submit', (e) => { e.preventDefault(); ibSubmit(); });
 ibText.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); ibSubmit(); }
 });
+// コマンドのひな形ボタン: 入力欄へ文字を入れるだけ(送信は社長が「送る」を押す。送信の仕組みは変えない)
+$('#ib-slash').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-cmd]');
+  if (!b) return;
+  ibText.value = b.dataset.cmd;
+  ibResize();
+  ibText.focus();
+  ibText.setSelectionRange(ibText.value.length, ibText.value.length);
+  if (!ibError.hidden) ibShowError('');
+});
 ibText.addEventListener('input', () => { ibResize(); if (!ibError.hidden) ibShowError(''); });
 mobileMq.addEventListener('change', () => renderInbox(ibInfo));
 // スマホのキーボードで入力欄が隠れないよう、見えている範囲の下端に合わせる
 if (window.visualViewport) {
-  const vv = window.visualViewport;
+  const vv = S.wrap(window.visualViewport);
   const kb = () => document.documentElement.style.setProperty('--kb', `${Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop))}px`);
   vv.addEventListener('resize', kb); vv.addEventListener('scroll', kb);
 }
@@ -920,7 +1404,7 @@ function renderAvatars() {
     const nick = seatNick(m);
     const role = seatRole(m);
     a.name.textContent = countOf(m) > 1 ? `${nick} ×${countOf(m)}` : nick;
-    a.role.textContent = role; // 担当(役職名)は必ず出す
+    a.role.textContent = a.absent ? a.absentText : role; // 担当(役職名)は必ず出す。未出社・退勤の席は固定文言
     let kind = null;
     let text = '';
     let quietBranch = false;
@@ -989,7 +1473,7 @@ const isReviewer = (m) => {
 function askHeader() {
   const d = current.decisions.find((x) => x?.status === 'pending');
   const h = String(d?.header || d?.question || '').trim() || 'ご質問があります';
-  return h.length > 22 ? `${h.slice(0, 21)}…` : h;
+  return h.length > 22 ? clipRedacted(h, 21, { ellipsis: '…' }) : h;
 }
 // 社長は質問が来ると顔を上げ、頭上に「?」を出す
 function renderPresident() {
@@ -1013,7 +1497,7 @@ function renderPresident() {
   a.bubbleWrap.style.zIndex = 100 + ++bubbleSeq;
 }
 
-const clip = (t, n) => { const a = [...String(t ?? '').replace(/\s+/g, ' ').trim()]; return a.length > n ? `${a.slice(0, n - 1).join('')}…` : a.join(''); };
+const clip = (t, n) => { const s = String(t ?? '').replace(/\s+/g, ' ').trim(); return [...s].length > n ? clipRedacted(s, n - 1, { ellipsis: '…' }) : clipRedacted(s, n); };
 // ---------- 確認待ちの内容(snapshot.waiting。無い・null の古いサーバーは欄を出さない) ----------
 const WAIT_KIND = { permission: '許可待ち', question: '質問', idle: '次の指示待ち', other: '確認待ち' };
 function normWaiting(w) {
@@ -1042,7 +1526,7 @@ function renderWaitbar() {
   $('#wb-kind').textContent = WAIT_KIND[w.kind];
   $('#wb-text').textContent = w.kind === 'idle' ? (w.text && w.text !== WAIT_KIND.idle ? w.text : '社長の次の指示をお待ちしています') : w.text;
   const d = $('#wb-detail');
-  d.textContent = w.detail ? clip(w.detail, 160) : '';
+  d.textContent = w.detail ?? '';
   d.hidden = !w.detail;
   tickWaitbar();
 }
@@ -1157,7 +1641,9 @@ function renderDecision() {
     more.hidden = false;
     more.textContent = `未回答 ${pend.length} 件`;
     const picked = Number.isInteger(d.choice) ? d.choice : null;
-    const canClick = mode === 'choice' && !mobileMq.matches && ibInfo?.canSend === true;
+    // 標準の表示では選択肢の中身が届かない(許可リスト)。中身を見ずに選ばないよう、選ぶのは「自分用の表示」でだけ
+    const ownView = document.cookie.split(';').some((c) => c.trim() === 'mimamori_view=own');
+    const canClick = mode === 'choice' && !mobileMq.matches && ibInfo?.canSend === true && ownView;
     const ul = $('#dc-options');
     ul.className = `dc-options${canClick ? ' click' : ''}`;
     ul.replaceChildren(...(d.options ?? []).map((o, idx) => {
@@ -1187,7 +1673,7 @@ function renderDecision() {
     note.textContent = mode === 'open' ? (noSend ? 'PCの画面でお答えください' : '下の「社長の指示」入力欄に書いて送ってください(部長が受け取ります)')
       : mode === 'terminal' ? (d.source === 'office' ? 'ターミナルでお答えください(ターミナルで答えると自動で閉じます)' : 'ターミナルでお答えください')
       : canClick ? (picked === null && !oc ? '選択肢をクリックするか、下の欄に書いてください(5秒以内なら取り消せます)' : '')
-      : mobileMq.matches ? 'PCでお答えください(スマホは閲覧のみ)' : '判断待ち(PCの画面でお答えください)';
+      : mobileMq.matches ? 'PCでお答えください(スマホは閲覧のみ)' : !ownView ? '内容は標準の表示では出していません。「⚙ 通知・読み上げの設定」の「👁 自分用の表示」をONにして、確かめてからお答えください' : '判断待ち(PCの画面でお答えください)';
     note.hidden = !note.textContent;
     const rest = pend.slice(1);
     others.hidden = !rest.length;
@@ -1249,7 +1735,7 @@ function renderBoard() {
         const li = el('li', 'card q');
         li.dataset.id = `q${r.id ?? i}:${r.status}:${i}`;
         li.style.setProperty('--c', r.status === 'assigning' ? '#e8962e' : '#8a8399');
-        li.append(el('span', 't', [...String(r.text ?? '').replace(/\s+/g, ' ').trim()].slice(0, 100).join('') || '(指示)'), el('span', 'o', `${i + 1}番目 ${r.status === 'assigning' ? '受付済み' : '受け取り待ち'}`));
+        li.append(el('span', 't', clipRedacted(String(r.text ?? '').replace(/\s+/g, ' ').trim(), 100) || '(指示)'), el('span', 'o', `${i + 1}番目 ${r.status === 'assigning' ? '受付済み' : '受け取り待ち'}`));
         items.push(li);
       });
       col.querySelector('.count').textContent = queue.length;
@@ -1429,8 +1915,15 @@ function quotaRow(label, w, kind) {
   row.append(head, bar, el('p', 'q-sub', sub));
   return row;
 }
+// 上の帯(ビル全体)と同じ利用枠を出す。フロアの snapshot は、ほかのフロアで枠が更新されても届かず、帯と数字が食い違っていた
+let barQuota = null;
+window.addEventListener('mimamori:building-quota', (e) => {
+  const q = e.detail;
+  barQuota = q && (okWin(q.fiveHour) || okWin(q.sevenDay)) ? q : null;
+  renderQuota();
+});
 function renderQuota() {
-  const q = current.quota;
+  const q = barQuota ? { ...barQuota, updatedAt: current.quota?.updatedAt } : current.quota;
   const box = $('#quota');
   const bothMissing = !q || (!okWin(q.fiveHour) && !okWin(q.sevenDay));
   const kids = [el('div', 'q-title', '利用枠')];
@@ -1443,7 +1936,7 @@ function renderQuota() {
   }
   box.replaceChildren(...kids);
 }
-setInterval(() => { if (current.quota) renderQuota(); }, 1000);
+setInterval(() => { if (current.quota || barQuota) renderQuota(); }, 1000);
 
 const fmtK = (n) => (n >= 100000 ? `${Math.round(n / 1000)}k` : `${(n / 1000).toFixed(1)}k`);
 
@@ -1475,8 +1968,8 @@ function setConn(ok) {
   c.textContent = ok ? '接続中' : '再接続しています…';
 }
 function connect() {
-  es = new EventSource('/events');
-  es.addEventListener('snapshot', (e) => { setConn(true); const sn = JSON.parse(e.data); if (Number.isFinite(sn?.delegation?.seq)) lastDelegSeq = Math.max(lastDelegSeq, sn.delegation.seq); applySnapshot(sn, true); window.dispatchEvent(new CustomEvent('mimamori:snapshot', { detail: sn })); }); // attention.js が接続を増やさず使う
+  es = S.eventSource(key ? `/events?floor=${encodeURIComponent(key)}` : '/events');
+  es.addEventListener('snapshot', (e) => { setConn(true); const sn = JSON.parse(e.data); if (typeof sn?.title === 'string') setFloorTitle(sn.title); if (Number.isFinite(sn?.delegation?.seq)) lastDelegSeq = Math.max(lastDelegSeq, sn.delegation.seq); applySnapshot(sn, true); window.dispatchEvent(new CustomEvent('mimamori:snapshot', { detail: sn })); }); // attention.js が接続を増やさず使う
   es.addEventListener('office', (e) => {
     const d = JSON.parse(e.data);
     if (d.snapshot) window.dispatchEvent(new CustomEvent('mimamori:snapshot', { detail: d.snapshot }));
@@ -1537,6 +2030,7 @@ function connect() {
   es.addEventListener('usage', (e) => { usage = JSON.parse(e.data); renderUsage(); });
   es.onerror = () => {
     es.close();
+    if (S.disposed) return;
     setConn(false);
     clearTimeout(retryTimer);
     retryTimer = setTimeout(connect, 3000);
@@ -1547,7 +2041,7 @@ connect();
 function reportSummary(snap, ev) {
   const b = (snap?.members ?? []).find((m) => m.seat === 'bucho');
   let t = String(b?.bubble || ev?.text || '').replace(/。?\s*社長に報告します$/, '').replace(/\s+/g, ' ').trim();
-  t = [...t].length > 36 ? `${[...t].slice(0, 35).join('')}…` : t;
+  t = [...t].length > 36 ? clipRedacted(t, 35, { ellipsis: '…' }) : t;
   const done = (snap?.board ?? []).filter((c) => c.column === 'done' || c.status === 'done').length;
   return `${t || '作業が終わりました'}${done ? `(完了 ${done} 件)` : ''}`;
 }
@@ -1559,6 +2053,7 @@ setInterval(() => {
   const instr = instructing();
   if (expired || instr !== wasInstructing) { wasInstructing = instr; renderAvatars(); renderBoard(); }
   else renderAvatars(); // 部長の待機中の吹き出しを時間で消すため(内容が同じなら何も作り直さない)
+  arrivalTick(); // 退勤は時間で決まるので、イベントが来なくても見直す
 }, 500);
 
 // ---------- アニメーション ----------
@@ -1571,7 +2066,7 @@ function tickAssign() {
   for (const [id, h] of asHold) {
     const a = avatars.get(id);
     if (reviewActive()) { h.startedAt = now; continue; } // 部長が会議室にいる間は待つ(時間切れにしない)
-    if (a.rvOn && a.s >= a.len - 0.01 && h.arrivedAt == null) { h.arrivedAt = now; changed = true; }
+    if (a.rvOn && !a.arr && a.s >= a.len - 0.01 && h.arrivedAt == null) { h.arrivedAt = now; changed = true; }
     if ((h.arrivedAt != null && now - h.arrivedAt > ASSIGN_MS) || now - h.startedAt > ASSIGN_MAX_MS) { asHold.delete(id); changed = true; }
   }
   if (changed) { updateReview(false); renderAvatars(); }
@@ -1627,12 +2122,17 @@ function clampTags() {
   }
 }
 let lastNow = 0;
+let rafId = 0;
 function animate(now = 0) {
+  rafId = 0;
+  // タブが裏にある・スマホ(lite)・フロアを出たあとは描かない(再開は visibilitychange)
+  if (S.disposed || lite || document.hidden) return;
   const t = now / 1000;
   const dt = Math.min(0.25, t - lastNow);
   lastNow = t;
   for (const [id, a] of avatars) {
     let walking = false;
+    if (a.fadeMats) stepPresence(a, dt);
     if (a.chain && id === 'bucho') {
       // レビュー中は部長も会議室へ歩く。質問・報告・指示を聞く動きが来たら、席へ戻ってから社長室へ向かう
       if (!a.mtC) a.mtC = { chain: a.chain, cum: a.cum, len: a.len, focus: a.focus, tagOut: a.tagOut };
@@ -1667,8 +2167,10 @@ function animate(now = 0) {
       const p0 = a.chain[k - 1];
       const p1 = a.chain[k];
       const f = THREE.MathUtils.clamp((a.s - a.cum[k - 1]) / Math.max(1e-6, a.cum[k] - a.cum[k - 1]), 0, 1);
-      const x = p0.x + (p1.x - p0.x) * f;
-      const z = p0.z + (p1.z - p0.z) * f;
+      let x = p0.x + (p1.x - p0.x) * f;
+      let z = p0.z + (p1.z - p0.z) * f;
+      const ap = a.arr ? stepArrival(a, dt) : null; // 出社の入場: 入口から歩いてくる位置で上書き
+      if (ap) { x = ap.x; z = ap.z; walking = true; }
       a.body.position.x = x - a.cfg.x;
       a.body.position.z = z - a.cfg.z;
       // 名札は席の前の床から、歩き出したらキャラの足元へ移ってついていく
@@ -1685,14 +2187,15 @@ function animate(now = 0) {
       a.tagObj.element.style.zIndex = m > 0 ? 60 : a.status === 'working' ? 55 : 50; // 動いている名札は、座っている人の名札の上に出す
       a.tagObj.position.set((tx - a.cfg.x) * m + (a.cfg.tagX ?? 0) * (1 - m), 0.1, seatZ * (1 - m) + (tz - a.cfg.z) * m);
       let face = 0; // 席では正面、会議の立ち位置ではテーブルの中心を向く
-      if (walking) face = Math.atan2((p1.x - p0.x) * Math.sign(diff), (p1.z - p0.z) * Math.sign(diff));
+      if (ap) face = ap.face;
+      else if (walking) face = Math.atan2((p1.x - p0.x) * Math.sign(diff), (p1.z - p0.z) * Math.sign(diff));
       else if (a.s > 0.01) face = Math.atan2(a.focus.x - x, a.focus.z - z);
       let dr = face - a.facing;
       dr = Math.atan2(Math.sin(dr), Math.cos(dr));
       a.facing += REDUCED_MOTION ? dr : dr * 0.2;
       a.body.rotation.y = a.facing;
     }
-    const away = a.chain && a.s > 0.01;
+    const away = (a.chain && a.s > 0.01) || !!a.arr;
     const st = a.status ?? 'idle';
     const want = st === 'working' || st === 'done' || away ? 0.32 : 0;
     a.stand += (want - a.stand) * 0.08;
@@ -1741,20 +2244,31 @@ function animate(now = 0) {
     if (guests.every(([, a]) => a.s >= a.len - 0.01)) { meeting.gathered = true; meeting.until = Date.now() + MEETING_MS; }
   }
   hand.rotation.z = -t * 0.5;
+  if (camFx) { // 出社ラッシュ: 少し引いた画角から1.2秒で元へ寄せ戻す
+    const p = (performance.now() - camFx.t0) / 1200;
+    camera.zoom = camFx.z1 * (p >= 1 ? 1 : 0.9 + 0.1 * (1 - (1 - p) ** 3));
+    if (p >= 1) camFx = null;
+    camera.updateProjectionMatrix();
+  }
   controls.update();
   renderer.render(scene, camera);
   labels.render(scene, camera);
   clampTags();
-  requestAnimationFrame(animate);
+  rafId = requestAnimationFrame(animate);
 }
-animate();
+const kick = () => { if (!rafId && !S.disposed && !lite && !document.hidden) rafId = requestAnimationFrame(animate); };
+const pauseCss = () => { root.classList.toggle('paused', document.hidden); if (!document.hidden) kick(); };
+document.addEventListener('visibilitychange', pauseCss);
+pauseCss();
+kick();
 
 // ---------- スマホ用QR(PC 側の画面だけ。遠隔用の口は /remote-info を返さない) ----------
 (async () => {
   try {
     const r = await fetch('/remote-info', { cache: 'no-store' });
-    // 404 = 遠隔が無効(OFFICE_REMOTE=1 なし)。PC の画面でだけ有効にする方法を案内する
-    if (r.status === 404) {
+    // 遠隔が無効(OFFICE_REMOTE=1 なし)なら { enabled:false }(200)。古いサーバーの 404 も同じ扱い。PC の画面でだけ有効にする方法を案内する
+    const info = r.status === 404 ? { enabled: false } : await r.json();
+    if (info.enabled === false) {
       if (!['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)) return;
       $('#qr').hidden = true;
       $('#phone-on').hidden = true;
@@ -1762,14 +2276,23 @@ animate();
       $('#phone').hidden = false;
       return;
     }
-    const info = await r.json();
     if (!info?.url) return;
+    // 合言葉入りの QR は、「スマホで見る」を開いている間だけ描く(開きっぱなしの画面を撮られても読めないよう、閉じたら消し、60秒で自動で閉じる)
     const { default: qrcode } = await import('/vendor/qr/qrcode.mjs');
-    const qr = qrcode(0, 'M');
-    qr.addData(info.url);
-    qr.make();
-    $('#qr').src = qr.createDataURL(5, 8);
-    $('#phone').hidden = false;
+    const qrImg = $('#qr');
+    const phone = $('#phone');
+    let closeTimer = null;
+    const hideQr = () => { clearTimeout(closeTimer); qrImg.removeAttribute('src'); phone.open = false; };
+    phone.addEventListener('toggle', () => {
+      clearTimeout(closeTimer);
+      if (!phone.open) { qrImg.removeAttribute('src'); return; }
+      const qr = qrcode(0, 'M');
+      qr.addData(info.url);
+      qr.make();
+      qrImg.src = qr.createDataURL(5, 8);
+      closeTimer = setTimeout(hideQr, 60_000);
+    });
+    phone.hidden = false;
   } catch { /* QR が出せなくても本体の表示は止めない */ }
 })();
 
@@ -1845,7 +2368,7 @@ function srStart() {
   const base = ibText.value;
   let fin = '', interim = '', got = false, err = null, byVoice = false, ended = false;
   const join = (extra) => { const t = fin + extra; return !t ? base : base && !/\s$/.test(base) ? `${base} ${t}` : base + t; };
-  const show = (extra) => { ibText.value = join(extra); ibResize(); };
+  const show = (extra) => { ibText.value = join(extra); ibResize(); ibText.scrollTop = ibText.scrollHeight; }; // 話している最新の部分が見えるよう、いちばん下へ自動でスクロールする
   srRec = rec;
   for (const n of ['audiostart', 'soundstart', 'speechstart', 'speechend', 'soundend', 'audioend', 'nomatch']) rec[`on${n}`] = () => vdbg(n);
   rec.onstart = () => { vdbg('start'); micSetState('rec'); vNote.textContent = '話している途中の文字は仮表示です。話し終えると確定します'; $('#ib-voice').hidden = false; };
@@ -1919,6 +2442,17 @@ function syncMic() {
 }
 
 let pcShown = null;
+// 家具の札(部署名・会議テーブルなど)が担当の名札と重なって読めないとき、名札を優先して家具の札だけ隠す(隠れたままでも位置は測れるので、離れたら戻る)
+setInterval(() => {
+  if (document.hidden) return;
+  const tags = [];
+  for (const t of document.querySelectorAll('.tag')) { const r = t.getBoundingClientRect(); if (r.width > 0 && r.height > 0) tags.push(r); }
+  for (const d of document.querySelectorAll('.dept')) {
+    const r = d.getBoundingClientRect();
+    if (!(r.width > 0)) continue;
+    d.classList.toggle('dept-ovl', tags.some((q) => q.left < r.right - 2 && q.right > r.left + 2 && q.top < r.bottom - 2 && q.bottom > r.top + 2));
+  }
+}, 500);
 setInterval(() => { const on = pcOnly(); if (on !== pcShown) { pcShown = on; syncPcParts(); } }, 400);
 
 // --- 活動ログ ---
@@ -2013,18 +2547,24 @@ const exBtn = $('#ex-toggle');
 let exPath = '';
 let exLoaded = false;
 const exKindOf = (n) => (n === '参考資料' ? ['参考資料', 'ex-k-ref'] : n === '成果物' ? ['成果物', 'ex-k-out'] : n === 'その他' ? ['その他', 'ex-k-etc'] : null);
+// 左の欄は入りきらないときスクロールする。開いた・中身が増えたときに、フォルダ構成(と「フォルダを選ぶ」)が見える所まで自動でスクロールする
+const exReveal = () => requestAnimationFrame(() => { try { $('#explorer').scrollIntoView({ block: 'nearest' }); } catch { /* 無視 */ } });
 exBtn.addEventListener('click', () => {
   const open = exBtn.getAttribute('aria-expanded') !== 'true';
   exBtn.setAttribute('aria-expanded', String(open));
   $('#ex-body').hidden = !open;
   if (open && !exLoaded) exLoad('');
+  if (open) exReveal();
 });
-async function exLoad(path) {
+// target: 本物の相対パス(自分用の表示)か { ref }(標準の表示。サーバーが覚えている目印。名前は画面に渡らない)
+async function exLoad(target) {
   const ul = $('#ex-list');
+  const byRef = typeof target === 'object' && target !== null;
+  const path = byRef ? '' : target;
   $('#ex-path').textContent = `/${path}`;
   ul.replaceChildren(el('li', 'ex-msg', '読み込み中…'));
   try {
-    const r = await fetch(`/tree?path=${encodeURIComponent(path)}`, { cache: 'no-store' });
+    const r = await fetch(byRef ? `/tree?ref=${encodeURIComponent(target.ref)}` : `/tree?path=${encodeURIComponent(path)}`, { cache: 'no-store' });
     if (!r.ok) throw new Error(r.status === 403 ? 'この画面からは見られません' : r.status === 404 && !path ? '読み込めませんでした。フォルダが未設定か、見つかりません。「フォルダを選ぶ」で選んでください' : `読み込めませんでした(エラー ${r.status})`);
     const j = await r.json();
     exLoaded = true;
@@ -2032,26 +2572,27 @@ async function exLoad(path) {
     exPath = typeof j.path === 'string' ? j.path : path;
     $('#ex-path').textContent = `/${exPath}`;
     const rows = [];
-    if (exPath) {
+    if (exPath || (j.masked && j.parentRef)) {
       const up = el('button', 'ex-row ex-up');
       up.type = 'button';
       up.append(el('span', 'ex-ico'), el('span', 'ex-name', '上のフォルダへ'));
-      up.addEventListener('click', () => exLoad(exPath.split('/').slice(0, -1).join('/')));
+      up.addEventListener('click', () => exLoad(j.masked ? { ref: j.parentRef } : exPath.split('/').slice(0, -1).join('/')));
       rows.push(up);
     }
     for (const e of Array.isArray(j.entries) ? j.entries : []) {
       const isDir = (e.type ?? e.kind) === 'dir';
       const name = String(e.name ?? '');
       const row = el(isDir ? 'button' : 'div', `ex-row ${isDir ? 'ex-dir' : 'ex-file'}`);
-      if (isDir) { row.type = 'button'; row.addEventListener('click', () => exLoad(exPath ? `${exPath}/${name}` : name)); }
+      if (isDir) { row.type = 'button'; row.addEventListener('click', () => exLoad(j.masked ? { ref: e.ref } : exPath ? `${exPath}/${name}` : name)); }
       row.title = name;
       row.append(el('span', 'ex-ico'), el('span', 'ex-name', name));
       const k = isDir ? exKindOf(name) : null;
       if (k) row.append(el('span', `ex-kind ${k[1]}`, k[0]));
       rows.push(row);
     }
-    if (rows.length === (exPath ? 1 : 0)) rows.push(el('div', 'ex-msg', '中身はありません'));
+    if (rows.length === (rows[0]?.classList.contains('ex-up') ? 1 : 0)) rows.push(el('div', 'ex-msg', '中身はありません'));
     ul.replaceChildren(...rows.map((r) => { const li = el('li'); li.append(r); return li; }));
+    if (exBtn.getAttribute('aria-expanded') === 'true') exReveal();
   } catch (err) {
     ul.replaceChildren(el('li', 'ex-msg err', err instanceof Error && /見られません|読み込めません/.test(err.message) ? err.message : 'サーバーに繋がっていません'));
   }
@@ -2061,17 +2602,18 @@ async function exLoad(path) {
 const BS = String.fromCharCode(92); // バックスラッシュ(Windows の区切り)
 let pkPath = '';
 let pkParent = null;
+let pkRef = null; // 標準の表示で、いま開いている場所の目印(本物のパスは画面に渡らない)
 let pkBusy = false;
 $('#ex-pk-up').addEventListener('click', () => { if (pkParent !== null) pkLoad(pkParent); });
 // よく使う場所(デスクトップなど)とドライブ一覧へのボタン。いま居る場所のボタンは目印をつける
 function pkRenderPlaces(places, here) {
   const btns = [];
   for (const pl of Array.isArray(places) ? places : []) {
-    if (typeof pl?.path !== 'string' || typeof pl?.label !== 'string') continue;
-    const b = el('button', 'ex-pick' + (pl.path === here ? ' ex-pick-on' : ''), pl.label);
+    if (typeof pl?.label !== 'string' || (typeof pl.path !== 'string' && typeof pl.ref !== 'string')) continue;
+    const b = el('button', 'ex-pick' + (pl.ref !== undefined ? (pl.ref === pkRef ? ' ex-pick-on' : '') : pl.path === here ? ' ex-pick-on' : ''), pl.label);
     b.type = 'button';
-    b.title = pl.path;
-    b.addEventListener('click', () => pkLoad(pl.path));
+    if (typeof pl.path === 'string') b.title = redactPaths(pl.path);
+    b.addEventListener('click', () => pkLoad(pl.ref !== undefined ? { ref: pl.ref } : pl.path));
     btns.push(b);
   }
   const drives = el('button', 'ex-pick' + (here === '' ? ' ex-pick-on' : ''), 'ドライブ一覧');
@@ -2083,24 +2625,28 @@ function pkRenderPlaces(places, here) {
 $('#ex-pick').addEventListener('click', () => {
   const open = $('#ex-picker').hidden;
   $('#ex-picker').hidden = !open;
-  if (open) pkLoad(''); // 一番上(ドライブ一覧)から。現在の場所は絶対パスを画面に持たないため
+  if (open) { pkLoad('', true); exReveal(); } // いまのフォルダの1つ上から(兄弟のフォルダに移りやすい)。現在の場所は絶対パスを画面に持たないので、サーバーに決めてもらう
 });
 $('#ex-pk-cancel').addEventListener('click', () => { $('#ex-picker').hidden = true; });
-async function pkLoad(path) {
+// target: 本物の絶対パス(自分用の表示)か { ref }(標準の表示)。'' は一番上
+async function pkLoad(target, fromRoot = false) {
+  const byRef = typeof target === 'object' && target !== null;
+  const path = byRef ? '' : target;
   const ul = $('#ex-pk-list');
   $('#ex-pk-note').textContent = '';
   ul.replaceChildren(el('li', 'ex-msg', '読み込み中…'));
   try {
-    const r = await fetch(`/browse?path=${encodeURIComponent(path)}`, { cache: 'no-store' });
+    const r = await fetch(byRef ? `/browse?ref=${encodeURIComponent(target.ref)}` : `/browse?path=${encodeURIComponent(path)}${fromRoot ? '&from=root' : ''}`, { cache: 'no-store' });
     if (!r.ok) throw new Error(r.status === 403 ? 'このフォルダは開けません' : `読み込めませんでした(エラー ${r.status})`);
     const j = await r.json();
     pkPath = typeof j.path === 'string' ? j.path : '';
-    $('#ex-pk-path').textContent = pkPath || 'ドライブ一覧';
+    $('#ex-pk-path').textContent = pkPath ? redactPaths(pkPath) : 'ドライブ一覧'; // 画面にはユーザー名入りの絶対パスを出さない(選択に使う実際の値は pkPath のまま)
     $('#ex-pk-ok').disabled = !pkPath || j.isRoot === true; // ドライブ直下・一覧は選べない
-    pkParent = pkPath ? (j.parent ?? '') : null; // null = これ以上上がない(ドライブ一覧)
+    pkRef = j.masked ? (j.ref ?? '') : null;
+    pkParent = j.masked ? (j.parentRef === null || j.parentRef === undefined ? null : j.parentRef === '' ? '' : { ref: j.parentRef }) : pkPath ? (j.parent ?? '') : null; // null = これ以上上がない(ドライブ一覧)
     $('#ex-pk-up').disabled = pkParent === null;
     $('#ex-pk-up').title = pkParent === '' ? 'ドライブ一覧へ' : pkParent === null ? '一番上です' : '1つ上のフォルダへ';
-    pkRenderPlaces(j.places, pkPath);
+    pkRenderPlaces(j.places, j.masked ? pkRef : pkPath);
     const rows = [];
     const sep = pkPath.includes(BS) ? BS : '/';
     for (const e of Array.isArray(j.entries) ? j.entries : []) {
@@ -2109,13 +2655,15 @@ async function pkLoad(path) {
       row.type = 'button';
       row.title = name;
       row.append(el('span', 'ex-ico'), el('span', 'ex-name', name));
-      row.addEventListener('click', () => pkLoad(j.drives ? name : pkPath.endsWith(sep) ? pkPath + name : pkPath + sep + name));
+      row.addEventListener('click', () => pkLoad(j.masked ? { ref: e.ref } : j.drives ? name : pkPath.endsWith(sep) ? pkPath + name : pkPath + sep + name));
       rows.push(row);
     }
     if (!rows.length) rows.push(el('div', 'ex-msg', '中にフォルダはありません'));
     ul.replaceChildren(...rows.map((x) => { const li = el('li'); li.append(x); return li; }));
+    exReveal();
   } catch (err) {
     pkPath = '';
+    pkRef = null;
     pkParent = null;
     $('#ex-pk-up').disabled = true;
     $('#ex-pk-ok').disabled = true;
@@ -2133,7 +2681,7 @@ $('#ex-pk-ok').addEventListener('click', async () => {
   pkBusy = true;
   $('#ex-pk-ok').disabled = true;
   try {
-    const r = await fetch('/project-root', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root: pkPath }) });
+    const r = await fetch('/project-root', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pkRef ? { ref: pkRef } : { root: pkPath }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) { $('#ex-pk-note').textContent = j.reason ?? `変えられませんでした(エラー ${r.status})`; return; }
     $('#ex-picker').hidden = true;
@@ -2142,3 +2690,37 @@ $('#ex-pk-ok').addEventListener('click', async () => {
     if (!j.saved) $('#ex-path').textContent += '(保存できなかったため、再起動すると元に戻ります)';
   } catch { $('#ex-pk-note').textContent = 'サーバーに繋がっていません'; } finally { pkBusy = false; $('#ex-pk-ok').disabled = !pkPath; }
 });
+
+// --- 自分用の表示(標準は伏せた表示。押したときだけ、この端末(ブラウザ)に本物の名前を出す。Cookie はブラウザを閉じるまで) ---
+(() => {
+  const btn = document.getElementById('view-own');
+  if (!btn) return;
+  const KEY = 'mimamori_view';
+  const own = () => document.cookie.split(';').some((c) => c.trim() === `${KEY}=own`);
+  const paint = () => { const on = own(); btn.setAttribute('aria-checked', String(on)); btn.classList.toggle('on', on); btn.querySelector('b').textContent = on ? 'ON' : 'OFF'; document.body.classList.toggle('view-own', on); };
+  btn.addEventListener('click', () => {
+    document.cookie = own() ? `${KEY}=; Path=/; Max-Age=0; SameSite=Strict` : `${KEY}=own; Path=/; SameSite=Strict`;
+    location.reload(); // 見せる内容はサーバーが決める。読み込み直して、表示を切り替える
+  });
+  paint();
+})();
+
+// ---------- 後片付け(フロアを出るとき) ----------
+return function dispose() {
+  S.dispose(); // タイマー・rAF・window/document のイベント・EventSource
+  clearTimeout(retryTimer);
+  try { window.speechSynthesis?.cancel(); } catch { /* 無視 */ }
+  try { delete window.mimamori; } catch { /* 無視 */ }
+  try { srRec?.abort(); } catch { /* 無視 */ }
+  scene.traverse((o) => {
+    if (o.geometry) o.geometry.dispose();
+    const ms = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+    for (const m of ms) { for (const v of Object.values(m)) if (v && v.isTexture) v.dispose(); m.dispose(); }
+  });
+  controls.dispose();
+  labels.domElement.remove();
+  renderer.dispose();
+  renderer.forceContextLoss?.();
+  renderer.domElement.remove();
+};
+}

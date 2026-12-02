@@ -21,7 +21,7 @@ async function withServer(fn) {
 // SSE を開き、届いたイベントを溜める。close() で切断する
 async function openSse(s) {
   const ac = new AbortController();
-  const res = await fetch(`http://127.0.0.1:${s.port}/events`, { signal: ac.signal });
+  const res = await fetch(`http://127.0.0.1:${s.port}/events`, { signal: ac.signal, headers: { Cookie: "mimamori_view=own" } }); // 中身を確かめるので「自分用の表示」
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let buf = '';

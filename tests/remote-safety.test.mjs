@@ -85,10 +85,12 @@ test('世代を上げると、前の世代の Cookie は全て無効になる', 
   });
 });
 
-test('遠隔からの指示は既定プロジェクトだけ(?project= で他を指定したら 403、何も積まれない)', async () => {
+test('遠隔からの指示は既定プロジェクトだけ(?project= や ?floor= で他を指定したら 403、何も積まれない)', async () => {
   await withRemote({}, async (s, rp) => {
     const c = `office_key=${TOKEN}`;
     assert.equal((await postRemote(rp, c, '/instruction?project=other')).status, 403);
+    assert.equal((await postRemote(rp, c, '/instruction?floor=other')).status, 403);
+    assert.equal((await postRemote(rp, c, '/instruction?project=demo&floor=other')).status, 403);
     assert.equal((await postRemote(rp, c, '/instruction?project=demo')).status, 202);
     assert.equal((await raw(s.port, '/instruction/next?wait=0')).status, 200);
     assert.equal((await raw(s.port, '/instruction/next?wait=0')).status, 204);

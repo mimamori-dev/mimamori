@@ -1,15 +1,53 @@
 {
   "name": "mimamori",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Claude Code の作業をブラウザ上の3Dオフィスで見守るローカル専用ツール(非公式)",
   "license": "MIT",
-  "private": true,
+  "author": "Mimamori contributors",
   "type": "module",
+  "bin": {
+    "mimamori": "bin/mimamori.mjs"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "public/",
+    "demo/",
+    "projects/demo/",
+    "projects/_template/",
+    "examples/ext-sample/",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "roster.json",
+    "pricing.json",
+    "office-server.mjs",
+    "office-hook.mjs",
+    "office-approval-gate.mjs",
+    "tools/",
+    "!tools/check-syntax.mjs",
+    "!tools/ci-smoke.mjs",
+    "THIRD_PARTY_NOTICES.md"
+  ],
   "engines": {
     "node": ">=20"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mimamori-dev/mimamori.git"
+  },
+  "homepage": "https://github.com/mimamori-dev/mimamori",
+  "bugs": {
+    "url": "https://github.com/mimamori-dev/mimamori/issues"
+  },
+  "keywords": [
+    "claude-code",
+    "visualization",
+    "3d",
+    "dashboard",
+    "unofficial"
+  ],
   "scripts": {
-    "test": "node --test",
+    "test": "node tests/run-all.mjs",
     "start": "node office-server.mjs",
     "doctor": "node tools/doctor.mjs",
     "new-project": "node tools/new-project.mjs",

@@ -14,6 +14,8 @@ const pub = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'publi
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'office-voice-test-'));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 const read = (f) => fs.readFileSync(path.join(pub, f), 'utf8');
+// フロアの画面の骨組みは v0.3.0 から floor.js の FLOOR_HTML にある(index.html はビルの画面だけ)
+const markup = () => read('index.html') + read('floor.js');
 
 test('/voice と /voice-warm は無い(GET は 404、POST は 405=未定義の POST)。遠隔からも届かない', async () => {
   const s = await startTestServer({ port: 0, allowedRoot: dir });
@@ -31,14 +33,14 @@ test('/voice と /voice-warm は無い(GET は 404、POST は 405=未定義の P
 });
 
 test('画面: 方式の選択欄が無く、録音(/voice)も呼ばない', () => {
-  const html = read('index.html'), js = read('office.js');
+  const html = markup(), js = read('office.js');
   assert.ok(!html.includes('ib-vmode'));
   assert.ok(!/<select/.test(html.slice(html.indexOf('id="ib-voice"'), html.indexOf('id="ib-consent"'))));
   assert.ok(!js.includes('/voice') && !js.includes('MediaRecorder'));
 });
 
 test('画面: 初回の同意の文言があり、同意は保存される', () => {
-  const html = read('index.html'), js = read('office.js');
+  const html = markup(), js = read('office.js');
   assert.ok(html.includes('音声がブラウザの提供元のサーバーに送られます。話す内容にご注意ください'));
   assert.ok(js.includes("lsSet(VM_CONSENT_KEY, '1')"));
   assert.ok(js.includes('if (!voiceConsent) askConsent'));

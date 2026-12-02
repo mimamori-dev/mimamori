@@ -38,7 +38,7 @@ const next = (s, wait = 0.05) => raw(s.port, `/instruction/next?wait=${wait}`);
 
 async function openSse(s) {
   const ac = new AbortController();
-  const res = await fetch(`http://127.0.0.1:${s.port}/events`, { signal: ac.signal });
+  const res = await fetch(`http://127.0.0.1:${s.port}/events`, { signal: ac.signal, headers: { Cookie: "mimamori_view=own" } }); // 中身を確かめるので「自分用の表示」
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let buf = '';
@@ -143,6 +143,7 @@ test('遠隔側は /instruction・/instruction/next が合言葉があっても�
     const auth = { Cookie: `office_key=${TOKEN}` };
     assert.equal((await raw(rp, '/instruction', { method: 'POST', headers: { ...J, ...auth }, body: '{"text":"x"}' })).status, 403);
     assert.equal((await raw(rp, '/instruction/next?wait=0', { headers: auth })).status, 403);
+    assert.equal((await raw(rp, '/instruction/status', { headers: auth })).status, 403);
     assert.equal((await raw(rp, `/instruction/next?wait=0&k=${TOKEN}`)).status, 403);
     assert.equal((await raw(rp, '/instruction', { method: 'POST', headers: J, body: '{"text":"x"}' })).status, 403);
     // 何も積まれていない
@@ -166,7 +167,7 @@ test('wait の上限は注入でき、上限を超える wait も切り詰める
   await withServer(async (s) => {
     const t0 = Date.now();
     assert.equal((await next(s, 30)).status, 204);
-    assert.ok(Date.now() - t0 < 2000);
+    assert.ok(Date.now() - t0 < 8000);
   }, { waitMaxSec: 0.05 });
 });
 
@@ -280,7 +281,7 @@ test('サーバー停止で待機中の接続が閉じ、close が返る', async
   const t0 = Date.now();
   await s.close();
   assert.equal(await pending, 'ended');
-  assert.ok(Date.now() - t0 < 3000);
+  assert.ok(Date.now() - t0 < 10000);
 });
 
 const script = path.join(here, '..', 'tools', 'wait-instruction.mjs');

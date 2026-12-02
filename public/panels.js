@@ -1,5 +1,8 @@
-// 成果物ボードと部長の発言パネル。office.js には依存せず、/events を自分で購読する(読み取りのみ)。
+// (mountPanels: フロアに入るたびに呼び、戻り値なしで scope.dispose() が全部片付ける)
+// 成果物ボードと部長の発言パネル。floor.js が張るフロアのストリーム(window の mimamori:snapshot)を読むだけ(読み取りのみ)。
 // 文字はすべて textContent で入れる(HTMLとして解釈しない)。パスは扱わない(題・ファイル名・一言だけ)。
+export function mountPanels(scope) {
+const { window, document, setInterval, setTimeout, requestAnimationFrame } = scope.globals;
 (() => {
   'use strict';
   const feed = document.getElementById('feed');
@@ -63,6 +66,7 @@
   const snBadge = (n) => { snBtnN.textContent = String(n); snBtn.classList.toggle('has', n > 0); snBtn.setAttribute('aria-label', `SNS用 未投稿${n}件`); };
   feed.insertBefore(snBtn, feed.firstChild); // 右の通知欄の上端(入力欄・3Dの右下には置かない)
   document.body.append(sn);
+  scope.onDispose(() => sn.remove()); // body に足した SNS 用の枠は、フロアを出るとき消す
 
   // ---------- 作業見積もり(予想と実績の差。PC の画面だけ。数値・メモは遠隔には出ない) ----------
   const es_ = el('section', 'pn-sec pn-est');
@@ -241,6 +245,14 @@
       o.type = 'button';
       o.addEventListener('click', () => post('/deliverable-open', { id: d.id }, d.id));
       row.append(o);
+      if (d.sns) {
+        // SNSに添付するファイルを選ぶため、置き場のフォルダをエクスプローラーで開く(ファイルは選択済み)
+        const fo = el('button', 'pn-btn folder', '📁 画像の場所を開く(SNSに添付)');
+        fo.type = 'button';
+        fo.title = 'このファイルのあるフォルダをエクスプローラーで開き、ファイルを選択した状態にします。Xの投稿画面に添付するときに使います';
+        fo.addEventListener('click', () => post('/deliverable-reveal', { id: d.id }, d.id));
+        row.append(fo);
+      }
       if (!final) {
         const a = el('button', 'pn-btn ok', '承認');
         a.type = 'button';
@@ -380,17 +392,42 @@
 
   function render() { renderDeliverables(); renderEstimates(); renderTalk(); }
 
-  let es;
-  function connect() {
-    es = new EventSource('/events');
-    es.addEventListener('snapshot', (e) => { try { snap = JSON.parse(e.data); render(); } catch { /* 無視 */ } });
-    es.addEventListener('office', (e) => { try { const s = JSON.parse(e.data)?.snapshot; if (s) { snap = s; render(); } } catch { /* 無視 */ } });
-    es.onerror = () => { es.close(); setTimeout(connect, 3000); };
-  }
-  connect();
+  // 接続は floor.js(office.js)が張った1本のフロアのストリームを使う(接続を増やさない)
+  window.addEventListener('mimamori:snapshot', (e) => { try { if (e.detail) { snap = e.detail; render(); } } catch { /* 無視 */ } });
   setInterval(() => {
     if (snap?.deliverables) renderDeliverables();
     for (const b of dvList.querySelectorAll('.pn-btn.undo')) tickUndo(b);
     for (const x of snList.querySelectorAll('.pn-sns-expire')) tickExpire(x);
   }, 1000);
 })();
+
+// 左カラムの項目の折りたたみ。開閉は localStorage に記憶(使えなくても動く)。フォルダ構成(#explorer)は自前の開閉があるので対象外。
+(() => {
+  const col = document.getElementById('leftcol');
+  if (!col) return;
+  const KEY = 'mimamori.folded';
+  const heads = { hud: '.hud-head', instr: '.in-head' };
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch { saved = {}; }
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch {} };
+  const setup = (p) => {
+    if (p.classList.contains('fold-on') || !p.id || !heads[p.id]) return;
+    const head = p.querySelector(':scope > ' + heads[p.id]);
+    if (!head) return;
+    p.classList.add('fold-on');
+    head.classList.add('fold-head');
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'fold-btn';
+    const label = p.getAttribute('aria-label') || p.id;
+    const apply = (f) => { p.classList.toggle('folded', f); b.setAttribute('aria-expanded', String(!f)); b.title = f ? '開く' : '閉じる'; b.setAttribute('aria-label', label + (f ? 'を開く' : 'を閉じる')); };
+    apply(!!saved[p.id]);
+    b.addEventListener('click', () => { const f = !p.classList.contains('folded'); apply(f); if (f) saved[p.id] = 1; else delete saved[p.id]; save(); });
+    p.appendChild(b);
+  };
+  const run = () => col.querySelectorAll(':scope > .panel').forEach(setup);
+  run();
+  const mo = new MutationObserver(run);
+  mo.observe(col, { childList: true });
+  scope.onDispose(() => mo.disconnect());
+})();
+}

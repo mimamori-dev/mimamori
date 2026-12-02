@@ -49,7 +49,8 @@ test('tools', () => {
   for (const n of ['Write', 'Edit']) assert.equal(t(n, { file_path: '/a/b/c.md' }).text, 'c.mdを書いています');
   assert.equal(t('NotebookEdit', { notebook_path: 'D:\\n.ipynb' }).text, 'n.ipynbを書いています');
   const cmd = 'x'.repeat(40);
-  for (const n of ['Bash', 'PowerShell']) assert.equal(t(n, { command: cmd }).text, 'コマンド実行: ' + 'x'.repeat(30));
+  for (const n of ['Bash', 'PowerShell']) assert.equal(t(n, { command: cmd }).text, 'コマンド実行(その他)'); // 全文・先頭は出さず種類だけ
+  assert.equal(t('Bash', { command: 'git status' }).text, 'コマンド実行(git)');
   for (const n of ['Grep', 'Glob']) assert.equal(t(n, {}).text, 'ファイルを探しています');
   for (const n of ['WebSearch', 'WebFetch']) assert.equal(t(n, {}).text, 'Webで調べています');
   assert.equal(t('Foo', {}).text, 'Fooを使っています');

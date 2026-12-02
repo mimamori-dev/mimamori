@@ -10,7 +10,7 @@ async function projectNames(env) {
   if (env === undefined) delete process.env.OFFICE_PROJECTS_DIR; else process.env.OFFICE_PROJECTS_DIR = env;
   const s = await startServer({ port: 0 });
   try {
-    const r = await fetch(`http://127.0.0.1:${s.port}/projects`);
+    const r = await fetch(`http://127.0.0.1:${s.port}/projects`, { headers: { Cookie: 'mimamori_view=own' } });
     return (await r.json()).map((p) => p.name);
   } finally {
     await s.close();

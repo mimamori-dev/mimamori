@@ -38,8 +38,13 @@ async function ensureServerAndBrowser() {
       h = await health(300);
     }
   }
-  if (h && h.clients === 0 && !process.env.OFFICE_NO_BROWSER && process.platform === 'win32') {
-    detach('cmd', ['/c', 'start', '', `${base}/`]);
+  if (h && h.clients === 0 && !process.env.OFFICE_NO_BROWSER) {
+    // OS ごとの起動コマンドは platform.mjs に集約。読めなくても hook は止めない(ブラウザが開かないだけ)
+    try {
+      const { browserOpenSpec } = await import('./lib/platform.mjs');
+      const s = browserOpenSpec(`${base}/`);
+      detach(s.cmd, s.args);
+    } catch { /* 開けなくてよい */ }
   }
 }
 

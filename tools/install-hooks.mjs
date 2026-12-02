@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { redactPaths } from '../lib/redact.mjs'; // 画面録画・スクリーンショットにユーザー名入りのパスを出さない
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const HOOK_SCRIPT = path.resolve(here, '..', 'office-hook.mjs');
@@ -118,14 +119,14 @@ export async function main(argv) {
     existed = true;
     before = text.trim() ? JSON.parse(text) : {};
   } catch (e) {
-    if (e.code !== 'ENOENT') { console.error(`${file} を読めません(壊れたJSONの可能性)。何も変更しません: ${e.message}`); return 1; }
+    if (e.code !== 'ENOENT') { console.error(`${redactPaths(file)} を読めません(壊れたJSONの可能性)。何も変更しません: ${redactPaths(e.message)}`); return 1; }
   }
-  if (typeof before !== 'object' || before === null || Array.isArray(before)) { console.error(`${file} の中身がオブジェクトではありません。何も変更しません`); return 1; }
+  if (typeof before !== 'object' || before === null || Array.isArray(before)) { console.error(`${redactPaths(file)} の中身がオブジェクトではありません。何も変更しません`); return 1; }
   let result;
   try { result = o.uninstall ? removeHooks(before, command) : addHooks(before, command); } catch (e) { console.error(`${e.message}。何も変更しません`); return 1; }
   const changed = o.uninstall ? result.removed : result.added;
-  console.log(`対象: ${file}${existed ? '' : '(まだ無いので新規作成)'}`);
-  console.log(`hook: ${command}`);
+  console.log(`対象: ${redactPaths(file)}${existed ? '' : '(まだ無いので新規作成)'}`);
+  console.log(`hook: ${redactPaths(command)}`);
   if (!changed.length) { console.log(o.uninstall ? '取り除くものはありません(未導入)。' : 'すでに導入済みです。変更なし。'); return 0; }
   console.log(`${o.uninstall ? '取り除く' : '追加する'}イベント:`);
   for (const ev of changed) console.log(`  ${o.uninstall ? '-' : '+'} ${ev}`);
@@ -135,7 +136,7 @@ export async function main(argv) {
   if (existed) {
     const bak = `${file}.bak-${stamp()}`;
     fs.copyFileSync(file, bak);
-    console.log(`バックアップ: ${bak}`);
+    console.log(`バックアップ: ${redactPaths(bak)}`);
   }
   const tmp = `${file}.tmp-${process.pid}`;
   fs.writeFileSync(tmp, JSON.stringify(result.settings, null, 2) + '\n');

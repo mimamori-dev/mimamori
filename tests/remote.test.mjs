@@ -77,7 +77,7 @@ test('Host が想定外なら合言葉があっても 403', async () => {
 
 test('PC 側の /remote-info は遠隔URLを返し、QR 配信も PC 側だけ', async () => {
   await withRemote(async (s, rp) => {
-    const info = await (await fetch(`http://127.0.0.1:${s.port}/remote-info`)).json();
+    const info = await (await fetch(`http://127.0.0.1:${s.port}/remote-info`, { headers: { Cookie: 'mimamori_view=own' } })).json();
     assert.equal(info.url, `http://127.0.0.1:${rp}/?k=${TOKEN}`);
     assert.equal((await fetch(`http://127.0.0.1:${s.port}/vendor/qr/qrcode.mjs`)).status, 200);
   });
@@ -187,5 +187,13 @@ test('PC ローカルの POST /instruction は従来どおり(Originなしで 20
   await withRemote(async (s) => {
     assert.equal((await post(s.port, '/instruction', { text: 'pc' })).status, 202);
     assert.equal((await post(s.port, '/instruction', { text: 'pc' }, { headers: { Origin: 'http://evil.example' } })).status, 403);
+  });
+});
+
+test('Cookie があっても ?k= 付きなら、k を外した URL へ 302 する', async () => {
+  await withRemote(async (_s, rp) => {
+    const r = await req(rp, `/?k=${TOKEN}&a=1`, { headers: { Cookie: `office_key=${TOKEN}` } });
+    assert.equal(r.status, 302);
+    assert.equal(r.headers.location, '/?a=1');
   });
 });

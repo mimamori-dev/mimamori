@@ -8,6 +8,7 @@ export function speechText(input, max = SPEECH_MAX) {
   s = s.replace(/`[^`\n]*`/g, ' '); // インラインコード
   s = s.replace(/\bhttps?:\/\/\S+/gi, ' ').replace(/\bwww\.\S+/gi, ' '); // URL
   s = s.replace(/\b[A-Za-z]:\\\S*/g, ' '); // Windows のパス
+  s = s.replace(/(^|[\s(「『])(?:~|\.{1,2})?\/(?:Users|home|[\w.-]+)\/[^\s)」』]*/g, '$1 '); // Mac・Linux のパスと、伏せ字後の ~/…(読み上げに出さない)
   // 表(| 区切りの行)と区切り線
   s = s.split(/\r?\n/).filter((l) => {
     const t = l.trim();

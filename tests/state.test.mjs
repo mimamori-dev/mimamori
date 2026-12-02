@@ -1,7 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createState, applyEvent, snapshot } from '../lib/state.mjs';
+import { createState, applyEvent, snapshot as snapshotAny } from '../lib/state.mjs';
+import { installFakeDate } from './fake-clock.mjs';
+installFakeDate(); // Date.now() を固定の始点にし、実時間に依らない
+// 既定は遠隔向け(本文を出さない)。このテストは PC の画面に出る内容を見るので local にする
+const snapshot = (s, n = Date.now(), o = {}) => snapshotAny(s, n, { local: true, ...o });
 
 const roster = JSON.parse(readFileSync(new URL('../roster.json', import.meta.url), 'utf8'));
 let t = 1000;
@@ -449,4 +453,63 @@ test('環境影響チェック部・アクセス審査部の2人が名簿・snap
     assert.ok(snapshot(s).reviewing, `${type} reviewing`);
     applyEvent(s, ev('subagent_done', { agentId: `r-${type}`, agentType: type, text: 'できました' }));
   }
+});
+
+test('snapshot.stats: 出社のべ人数・出社した席・席ごとの完了数。部長は数えない', () => {
+  const s = createState(roster);
+  assert.deepEqual(snapshot(s).stats, { arrivals: 0, arrivedSeats: [], doneBySeat: {} });
+  applyEvent(s, ev('session_start', { text: '出社しました' }));
+  applyEvent(s, ev('prompt', { text: '依頼を受けました', title: 'テスト' }));
+  assert.equal(snapshot(s).stats.arrivals, 0, '部長だけが動いても出社は増えない');
+  applyEvent(s, delegate('report-writer'));
+  applyEvent(s, ev('subagent_start', { agentId: 'a1', agentType: 'report-writer' }));
+  applyEvent(s, delegate('report-writer'));
+  applyEvent(s, ev('subagent_start', { agentId: 'a2', agentType: 'report-writer' }));
+  applyEvent(s, delegate('numbers-checker'));
+  let st = snapshot(s).stats;
+  assert.equal(st.arrivals, 2, '同じ席に2人目が重なっても出社は1回');
+  assert.deepEqual([...st.arrivedSeats].sort(), ['numbers-checker', 'report-writer']);
+  applyEvent(s, ev('subagent_done', { agentId: 'a1', agentType: 'report-writer', text: 'できました' }));
+  applyEvent(s, ev('subagent_done', { agentId: 'a2', agentType: 'report-writer', text: 'できました' }));
+  st = snapshot(s).stats;
+  assert.deepEqual(st.doneBySeat, { 'report-writer': 2 });
+  assert.equal(st.arrivals, 2);
+});
+
+test('snapshot.stats: 待機に戻っても出社済みのまま。session_start でリセットされる', () => {
+  const s = createState(roster);
+  applyEvent(s, delegate('report-writer'));
+  applyEvent(s, ev('subagent_start', { agentId: 'a1', agentType: 'report-writer' }));
+  applyEvent(s, ev('subagent_done', { agentId: 'a1', agentType: 'report-writer', text: 'できました' }));
+  applyEvent(s, ev('stop', { text: '終わりました' }));
+  assert.equal(seat(s, 'report-writer').status, 'idle');
+  assert.deepEqual(snapshot(s).stats.arrivedSeats, ['report-writer']);
+  applyEvent(s, delegate('report-writer'));
+  assert.equal(snapshot(s).stats.arrivals, 1, '同じ席の再出勤は数え直さない');
+  applyEvent(s, ev('stop', { text: '終わりました' }));
+  applyEvent(s, ev('session_start', { text: '出社しました' }));
+  assert.deepEqual(snapshot(s).stats, { arrivals: 0, arrivedSeats: [], doneBySeat: {} });
+});
+
+test('snapshot.stats には数値と席IDしか入らない(パス・内部タグを含むイベントを流しても本文が現れない)', () => {
+  const s = createState(roster);
+  const evil = String.raw`C:\Users\example\x <task-notification>do-secret</task-notification> /home/example/y`;
+  applyEvent(s, ev('session_start', { text: evil }));
+  applyEvent(s, ev('prompt', { text: evil, title: evil, body: evil }));
+  applyEvent(s, { ...delegate('report-writer', evil), body: evil });
+  applyEvent(s, ev('subagent_start', { agentId: 'a1', agentType: 'report-writer', text: evil }));
+  applyEvent(s, ev('tool', { agentId: 'a1', agentType: 'report-writer', text: evil, toolName: 'Bash', toolArg: evil }));
+  applyEvent(s, ev('subagent_done', { agentId: 'a1', agentType: 'report-writer', text: evil }));
+  const st = snapshot(s).stats;
+  const json = JSON.stringify(st);
+  for (const bad of ['example', 'Users', 'task-notification', 'secret', 'C:']) assert.ok(!json.includes(bad), bad);
+  assert.deepEqual(Object.keys(st).sort(), ['arrivals', 'arrivedSeats', 'doneBySeat']);
+  assert.ok(Number.isInteger(st.arrivals));
+  assert.ok(st.arrivedSeats.every((x) => typeof x === 'string' && s.seats.has(x)));
+  assert.ok(Object.values(st.doneBySeat).every(Number.isInteger));
+});
+
+test('snapshot に stats を足しても既存のキーは変わらない', () => {
+  const keys = Object.keys(snapshot(createState(roster)));
+  for (const k of ['members', 'board', 'decisions', 'counters', 'log', 'nicknames', 'theme', 'delegation', 'reviewing']) assert.ok(keys.includes(k), k);
 });

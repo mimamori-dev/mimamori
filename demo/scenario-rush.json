@@ -1,0 +1,522 @@
+{
+ "name": "出社ラッシュ(架空のIT企業)",
+ "steps": [
+  {
+   "atMs": 0,
+   "event": {
+    "kind": "session_start",
+    "text": "出社しました"
+   }
+  },
+  {
+   "atMs": 300,
+   "event": {
+    "kind": "quota",
+    "text": "",
+    "fiveHour": {
+     "pct": 38,
+     "resetsInSec": 7200
+    },
+    "sevenDay": {
+     "pct": 12,
+     "resetsInSec": 259200
+    }
+   }
+  },
+  {
+   "atMs": 1200,
+   "event": {
+    "kind": "prompt",
+    "text": "依頼を受けました",
+    "title": "新機能のリリース準備",
+    "body": "新機能のリリース準備を進めてください。README.md の更新と、テスト・画面確認もお願いします。"
+   }
+  },
+  {
+   "atMs": 2200,
+   "event": {
+    "kind": "tool",
+    "text": "README.mdを読んでいます",
+    "toolName": "Read"
+   }
+  },
+  {
+   "atMs": 3000,
+   "event": {
+    "kind": "delegate",
+    "text": "implementerに依頼します",
+    "title": "機能の実装",
+    "targetType": "implementer"
+   }
+  },
+  {
+   "atMs": 3100,
+   "event": {
+    "kind": "subagent_start",
+    "text": "作業を始めます",
+    "agentId": "a-imp",
+    "agentType": "implementer"
+   }
+  },
+  {
+   "atMs": 8500,
+   "event": {
+    "kind": "tool",
+    "text": "テストを書いています",
+    "toolName": "Write",
+    "agentId": "a-imp",
+    "agentType": "implementer"
+   }
+  },
+  {
+   "atMs": 10000,
+   "event": {
+    "kind": "delegate",
+    "text": "ui-builderに依頼します",
+    "title": "画面の調整",
+    "targetType": "ui-builder"
+   }
+  },
+  {
+   "atMs": 10100,
+   "event": {
+    "kind": "subagent_start",
+    "text": "作業を始めます",
+    "agentId": "a-ui",
+    "agentType": "ui-builder"
+   }
+  },
+  {
+   "atMs": 14000,
+   "event": {
+    "kind": "tool",
+    "text": "画面を整えています",
+    "toolName": "Edit",
+    "agentId": "a-ui",
+    "agentType": "ui-builder"
+   }
+  },
+  {
+   "atMs": 30000,
+   "event": {
+    "kind": "tool",
+    "text": "テストを書いています",
+    "toolName": "Write",
+    "agentId": "a-imp",
+    "agentType": "implementer"
+   }
+  },
+  {
+   "atMs": 34000,
+   "event": {
+    "kind": "tool",
+    "text": "スタイルを直しています",
+    "toolName": "Edit",
+    "agentId": "a-ui",
+    "agentType": "ui-builder"
+   }
+  },
+  {
+   "atMs": 50000,
+   "event": {
+    "kind": "delegate",
+    "text": "qa-testerに依頼します",
+    "title": "動作確認",
+    "targetType": "qa-tester"
+   }
+  },
+  {
+   "atMs": 50100,
+   "event": {
+    "kind": "subagent_start",
+    "text": "作業を始めます",
+    "agentId": "a-qa",
+    "agentType": "qa-tester"
+   }
+  },
+  {
+   "atMs": 54000,
+   "event": {
+    "kind": "tool",
+    "text": "テストを実行しています",
+    "toolName": "Bash",
+    "agentId": "a-qa",
+    "agentType": "qa-tester"
+   }
+  },
+  {
+   "atMs": 60000,
+   "event": {
+    "kind": "quota",
+    "text": "",
+    "fiveHour": {
+     "pct": 41,
+     "resetsInSec": 7000
+    },
+    "sevenDay": {
+     "pct": 12,
+     "resetsInSec": 259000
+    }
+   }
+  },
+  {
+   "atMs": 70000,
+   "event": {
+    "kind": "tool",
+    "text": "テストを実行しています",
+    "toolName": "Bash",
+    "agentId": "a-imp",
+    "agentType": "implementer"
+   }
+  },
+  {
+   "atMs": 74000,
+   "event": {
+    "kind": "tool",
+    "text": "結果を確認しています",
+    "toolName": "Read",
+    "agentId": "a-qa",
+    "agentType": "qa-tester"
+   }
+  },
+  {
+   "atMs": 90000,
+   "event": {
+    "kind": "delegate",
+    "text": "report-writerに依頼します",
+    "title": "リリースノートの作成",
+    "targetType": "report-writer"
+   }
+  },
+  {
+   "atMs": 90100,
+   "event": {
+    "kind": "subagent_start",
+    "text": "作業を始めます",
+    "agentId": "a-rep",
+    "agentType": "report-writer"
+   }
+  },
+  {
+   "atMs": 94000,
+   "event": {
+    "kind": "tool",
+    "text": "CHANGELOG.mdを書いています",
+    "toolName": "Write",
+    "agentId": "a-rep",
+    "agentType": "report-writer"
+   }
+  },
+  {
+   "atMs": 110000,
+   "event": {
+    "kind": "tool",
+    "text": "テストを書いています",
+    "toolName": "Write",
+    "agentId": "a-imp",
+    "agentType": "implementer"
+   }
+  },
+  {
+   "atMs": 114000,
+   "event": {
+    "kind": "tool",
+    "text": "README.mdを整えています",
+    "toolName": "Edit",
+    "agentId": "a-rep",
+    "agentType": "report-writer"
+   }
+  },
+  {
+   "atMs": 120000,
+   "event": {
+    "kind": "quota",
+    "text": "",
+    "fiveHour": {
+     "pct": 44,
+     "resetsInSec": 7000
+    },
+    "sevenDay": {
+     "pct": 12,
+     "resetsInSec": 259000
+    }
+   }
+  },
+  {
+   "atMs": 130000,
+   "event": {
+    "kind": "delegate",
+    "text": "numbers-checkerに依頼します",
+    "title": "集計の検算",
+    "targetType": "numbers-checker"
+   }
+  },
+  {
+   "atMs": 130100,
+   "event": {
+    "kind": "subagent_start",
+    "text": "作業を始めます",
+    "agentId": "a-num",
+    "agentType": "numbers-checker"
+   }
+  },
+  {
+   "atMs": 134000,
+   "event": {
+    "kind": "tool",
+    "text": "data.csvを読んでいます",
+    "toolName": "Read",
+    "agentId": "a-num",
+    "agentType": "numbers-checker"
+   }
+  },
+  {
+   "atMs": 150000,
+   "event": {
+    "kind": "tool",
+    "text": "テストを実行しています",
+    "toolName": "Bash",
+    "agentId": "a-imp",
+    "agentType": "implementer"
+   }
+  },
+  {
+   "atMs": 154000,
+   "event": {
+    "kind": "tool",
+    "text": "数値を照合しています",
+    "toolName": "Grep",
+    "agentId": "a-num",
+    "agentType": "numbers-checker"
+   }
+  },
+  {
+   "atMs": 170000,
+   "event": {
+    "kind": "delegate",
+    "text": "domain-reviewerに依頼します",
+    "title": "内容のレビュー",
+    "targetType": "domain-reviewer"
+   }
+  },
+  {
+   "atMs": 170100,
+   "event": {
+    "kind": "subagent_start",
+    "text": "作業を始めます",
+    "agentId": "a-dom",
+    "agentType": "domain-reviewer"
+   }
+  },
+  {
+   "atMs": 174000,
+   "event": {
+    "kind": "tool",
+    "text": "README.mdを読んでいます",
+    "toolName": "Read",
+    "agentId": "a-dom",
+    "agentType": "domain-reviewer"
+   }
+  },
+  {
+   "atMs": 190000,
+   "event": {
+    "kind": "tool",
+    "text": "テストを書いています",
+    "toolName": "Write",
+    "agentId": "a-imp",
+    "agentType": "implementer"
+   }
+  },
+  {
+   "atMs": 194000,
+   "event": {
+    "kind": "tool",
+    "text": "指摘をまとめています",
+    "toolName": "Write",
+    "agentId": "a-dom",
+    "agentType": "domain-reviewer"
+   }
+  },
+  {
+   "atMs": 200000,
+   "event": {
+    "kind": "quota",
+    "text": "",
+    "fiveHour": {
+     "pct": 47,
+     "resetsInSec": 7000
+    },
+    "sevenDay": {
+     "pct": 12,
+     "resetsInSec": 259000
+    }
+   }
+  },
+  {
+   "atMs": 210000,
+   "event": {
+    "kind": "ask",
+    "text": "質問します",
+    "questions": [
+     {
+      "header": "方針",
+      "question": "リリース前に、画面の文言を最終確認しますか?",
+      "multiSelect": false,
+      "options": [
+       {
+        "label": "確認する",
+        "description": "少し時間がかかる"
+       },
+       {
+        "label": "このまま進める",
+        "description": "先にリリース準備を終える"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "atMs": 210600,
+   "event": {
+    "kind": "waiting",
+    "text": "社長の確認待ち"
+   }
+  },
+  {
+   "atMs": 230000,
+   "event": {
+    "kind": "tool",
+    "text": "テストを実行しています",
+    "toolName": "Bash",
+    "agentId": "a-imp",
+    "agentType": "implementer"
+   }
+  },
+  {
+   "atMs": 235000,
+   "event": {
+    "kind": "tool",
+    "text": "レポートを確認しています",
+    "toolName": "Read"
+   }
+  },
+  {
+   "atMs": 250000,
+   "event": {
+    "kind": "subagent_done",
+    "text": "できました",
+    "agentId": "a-dom",
+    "agentType": "domain-reviewer"
+   }
+  },
+  {
+   "atMs": 270000,
+   "event": {
+    "kind": "tool",
+    "text": "テストを書いています",
+    "toolName": "Write",
+    "agentId": "a-imp",
+    "agentType": "implementer"
+   }
+  },
+  {
+   "atMs": 290000,
+   "event": {
+    "kind": "subagent_done",
+    "text": "できました",
+    "agentId": "a-num",
+    "agentType": "numbers-checker"
+   }
+  },
+  {
+   "atMs": 300000,
+   "event": {
+    "kind": "quota",
+    "text": "",
+    "fiveHour": {
+     "pct": 51,
+     "resetsInSec": 7000
+    },
+    "sevenDay": {
+     "pct": 12,
+     "resetsInSec": 259000
+    }
+   }
+  },
+  {
+   "atMs": 310000,
+   "event": {
+    "kind": "tool",
+    "text": "テストを実行しています",
+    "toolName": "Bash",
+    "agentId": "a-imp",
+    "agentType": "implementer"
+   }
+  },
+  {
+   "atMs": 330000,
+   "event": {
+    "kind": "subagent_done",
+    "text": "できました",
+    "agentId": "a-rep",
+    "agentType": "report-writer"
+   }
+  },
+  {
+   "atMs": 350000,
+   "event": {
+    "kind": "tool",
+    "text": "テストを書いています",
+    "toolName": "Write",
+    "agentId": "a-imp",
+    "agentType": "implementer"
+   }
+  },
+  {
+   "atMs": 370000,
+   "event": {
+    "kind": "subagent_done",
+    "text": "できました",
+    "agentId": "a-qa",
+    "agentType": "qa-tester"
+   }
+  },
+  {
+   "atMs": 390000,
+   "event": {
+    "kind": "tool",
+    "text": "テストを実行しています",
+    "toolName": "Bash",
+    "agentId": "a-imp",
+    "agentType": "implementer"
+   }
+  },
+  {
+   "atMs": 400000,
+   "event": {
+    "kind": "quota",
+    "text": "",
+    "fiveHour": {
+     "pct": 51,
+     "resetsInSec": 7000
+    },
+    "sevenDay": {
+     "pct": 12,
+     "resetsInSec": 259000
+    }
+   }
+  },
+  {
+   "atMs": 410000,
+   "event": {
+    "kind": "subagent_done",
+    "text": "できました",
+    "agentId": "a-ui",
+    "agentType": "ui-builder"
+   }
+  }
+ ],
+ "loopFromMs": 10000
+}

@@ -2,7 +2,12 @@
 // ONにしたあとに画面へ新しく出た発言だけを、順番待ち(最大3件)で読む。声は VOICEVOX(あれば)→ブラウザの音声合成→無音の順。
 // すべての失敗は握りつぶし、画面は壊さない。スマホ(遠隔)は VOICEVOX の中継を使わず、ブラウザの音声合成だけ。
 import { speechText } from './speech-text.js';
+// 読み上げの直前にも伏せ字をかける(サーバーの出口で伏せ済みだが、読み上げは声に出るので二重に守る)。サーバーと同じ実装を配信している
+import { redactText, clipRedacted } from '/shared/redact.mjs';
 
+// フロアに入るたびに呼ぶ。接続は floor.js が張るフロアのストリーム(mimamori:snapshot)を使い、dispose で読み上げも止める
+export function mountSpeech(scope) {
+const { window, document, setInterval, setTimeout, requestAnimationFrame } = scope.globals;
 const sw = document.getElementById('tts-sw');
 if (sw) {
   const state = document.getElementById('tts-state');
@@ -11,13 +16,16 @@ if (sw) {
   const cfg = document.getElementById('tts-cfg');
   const spk = document.getElementById('tts-speaker');
   const hint = document.getElementById('tts-hint');
+  const voiceSel = document.getElementById('tts-voice');
+  const tryBtn = document.getElementById('tts-try');
+  const tryNote = document.getElementById('tts-try-note');
 
   const KEY_ON = 'mimamori.tts.on';
   const KEY_SPK = 'mimamori.tts.speaker';
   const DEFAULT_SPEAKER = 11; // 玄野武宏
   const NAMES = { 11: '玄野武宏' };
   const QUEUE_MAX = 3;
-  const TTS_WAIT_MS = 3000;
+  const TTS_WAIT_MS = 30_000; // VOICEVOX は1文9〜11秒かかることがある。サーバー側の待ち(30秒)に合わせる
 
   const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* 無視 */ } };
@@ -34,37 +42,65 @@ if (sw) {
   let epoch = 0; // OFF にしたら進める。古い再生の続きを捨てる
   let audio = null;
   let usedVv = false;
+  const speakerNames = {}; // 話者ID -> キャラクター名(エンジンから取った一覧)。クレジット表示に使う
+  const speakerLabels = {}; // 話者ID -> キャラクター名(スタイル)。「いまの声」の表示に使う
 
   const keyOf = (t) => `${t.ts}|${t.who}|${t.text}`;
-  const markSeen = () => { seen = new Set((Array.isArray(snap?.talk) ? snap.talk : []).map(keyOf)); };
+  // 回答掲示板の回答(ご相談への回答)も読む。サーバーを再起動すると id が戻るので、時刻も合わせて見分ける
+  const ansKeyOf = (a) => `ans|${a.id}|${a.askedAt}`;
+  const answersOf = (x) => (Array.isArray(x?.answers) ? x.answers : []);
+  const markSeen = () => { seen = new Set([...(Array.isArray(snap?.talk) ? snap.talk : []).map(keyOf), ...answersOf(snap).map(ansKeyOf)]); };
 
   function refreshUi() {
     sw.setAttribute('aria-checked', String(on));
     state.textContent = on ? 'ON' : 'OFF';
     sw.classList.toggle('on', on);
     credit.hidden = !(on && usedVv && !isRemote);
-    credit.textContent = `VOICEVOX:${NAMES[speaker] ?? `話者ID ${speaker}`}`;
+    credit.textContent = `VOICEVOX:${speakerNames[speaker] ?? NAMES[speaker] ?? `話者ID ${speaker}`}`;
+    const nowEl = document.getElementById('tts-voice-now');
+    if (nowEl) nowEl.textContent = `いまの声: ${speakerLabels[speaker] ?? speakerNames[speaker] ?? NAMES[speaker] ?? `話者ID ${speaker}`}`;
+    if (voiceSel && !voiceSel.disabled && voiceSel.querySelector(`option[value="${speaker}"]`)) voiceSel.value = String(speaker);
     spk.value = String(speaker);
   }
 
   function stopAll() {
     epoch++;
     queue.length = 0;
+    pre = null;
     playing = false;
     try { if (audio) { audio.pause(); audio.removeAttribute('src'); audio = null; } } catch { /* 無視 */ }
     try { window.speechSynthesis?.cancel(); } catch { /* 無視 */ }
   }
 
-  async function viaVoicevox(text, my) {
+  // 合成だけ(再生はしない)。失敗は null
+  async function fetchVv(text) {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), TTS_WAIT_MS);
-    let blob;
     try {
       const r = await fetch('/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, speaker }), signal: ac.signal });
-      if (!r.ok) return false;
-      blob = await r.blob();
-    } catch { return false; } finally { clearTimeout(timer); }
+      if (!r.ok) return null;
+      return await r.blob();
+    } catch { return null; } finally { clearTimeout(timer); }
+  }
+
+  // 再生中に次の1文を先に合成しておく(1文9〜11秒かかるので、文の間の間延びを減らす)
+  let pre = null; // { text, speaker, p }
+  function prefetchNext() {
+    if (isRemote || !queue.length) return;
+    if (pre && pre.text === queue[0] && pre.speaker === speaker) return;
+    pre = { text: queue[0], speaker, p: fetchVv(queue[0]) };
+  }
+  function takeVv(text) {
+    const hit = pre && pre.text === text && pre.speaker === speaker ? pre.p : null;
+    pre = null;
+    return hit ?? fetchVv(text);
+  }
+
+  async function viaVoicevox(text, my) {
+    const blob = await takeVv(text);
+    if (!blob) return false;
     if (my !== epoch) return true;
+    prefetchNext();
     const url = URL.createObjectURL(blob);
     try {
       await new Promise((resolve, reject) => {
@@ -118,20 +154,29 @@ if (sw) {
   function enqueue(text) {
     queue.push(text);
     while (queue.length > QUEUE_MAX) queue.shift(); // 古いものは捨てる
+    if (playing) prefetchNext();
     pump();
   }
 
   function onSnapshot(s) {
     snap = s;
     isRemote = s?.inbox?.canSend === false;
+    if (!isRemote && vvSw && vvSw.hidden) { vvSw.hidden = false; vvRefresh(); } // PC の画面だけ。最初の1回、いまの状態を見る
     const list = Array.isArray(s?.talk) ? s.talk : [];
     if (!on) { markSeen(); return; }
     for (const t of list) {
       const k = keyOf(t);
       if (seen.has(k)) continue;
       seen.add(k);
-      const text = speechText(t?.text);
+      const text = clipRedacted(speechText(redactText(t?.text)), Infinity);
       if (text) enqueue(text);
+    }
+    for (const a of answersOf(s).slice().reverse()) { // 古い順に読む(回答は新しい順で入っている)
+      const k = ansKeyOf(a);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const text = clipRedacted(speechText(redactText(a?.answer)), Infinity);
+      if (text) enqueue(`ご相談への回答です。${text}`);
     }
     if (seen.size > 400) markSeen();
   }
@@ -142,22 +187,129 @@ if (sw) {
     if (on) { markSeen(); hint.hidden = true; try { window.speechSynthesis?.getVoices(); } catch { /* 無視 */ } } else { stopAll(); }
     refreshUi();
   });
-  gear.addEventListener('click', () => { cfg.hidden = !cfg.hidden; gear.setAttribute('aria-expanded', String(!cfg.hidden)); });
+  gear.addEventListener('click', () => {
+    cfg.hidden = !cfg.hidden;
+    gear.setAttribute('aria-expanded', String(!cfg.hidden));
+    if (!cfg.hidden && vv && !isRemote) { vv.hidden = false; vvRefresh(); loadVoices(); } // 開いたときに、いまの状態を見る(スマホ・遠隔では出さない)
+  });
   spk.addEventListener('change', () => {
     const n = validId(spk.value);
     if (n !== null) { speaker = n; lsSet(KEY_SPK, String(n)); usedVv = false; }
     refreshUi();
+    if (voiceSel && !voiceSel.disabled && voiceSel.querySelector(`option[value="${speaker}"]`)) voiceSel.value = String(speaker);
   });
+
+  // ---- VOICEVOX エンジンの起動・停止(PC の画面だけ。このツールが起動したものだけ止められる)----
+  const vv = document.getElementById('tts-vv');
+  const vvState = document.getElementById('tts-vv-state');
+  const vvOn = document.getElementById('tts-vv-on');
+  const vvOff = document.getElementById('tts-vv-off');
+  const vvNote = document.getElementById('tts-vv-note');
+  let vvTimer = null;
+  const vvSw = document.getElementById('tts-vv-sw'); // 「読み上げ」の隣に常に出す、起動・停止のスイッチ
+  const vvSwState = document.getElementById('tts-vv-sw-state');
+  let vvManaged = false;
+  function vvRender(st) {
+    if (!vv || !st) return;
+    const running = st.running === true;
+    const starting = st.starting === true && !running;
+    vvManaged = st.managed === true;
+    if (running && !voicesLoaded) loadVoices();
+    if (!running && voicesLoaded) { voicesLoaded = false; loadVoices(); } // 止まったら選択欄を無効に戻す
+    if (vvSw) {
+      const unavailable = st.available === false && !running;
+      vvSwState.textContent = running ? 'ON' : starting ? '起動中…' : unavailable ? '未検出' : 'OFF';
+      vvSw.setAttribute('aria-checked', String(running));
+      vvSw.classList.toggle('on', running);
+      vvSw.disabled = starting || unavailable || (running && !vvManaged);
+      vvSw.title = unavailable ? 'VOICEVOX エンジンが見つかりません(⚙ の設定を見てください)' : running && !vvManaged ? 'ほかの方法で起動されたため、ここからは止められません' : running ? 'VOICEVOX エンジンを止めます' : 'VOICEVOX エンジンを起動します';
+    }
+    vvState.textContent = running ? '動いています' : starting ? '起動しています…' : st.available === false ? '見つかりません' : '止まっています';
+    vvOn.disabled = running || starting || st.available === false;
+    vvOff.disabled = !(st.managed === true);
+    vvNote.textContent = st.available === false && !running ? 'VOICEVOX エンジンの場所が見つかりません。インストール済みなら、環境変数 OFFICE_VOICEVOX_EXE に run.exe のパスを指定して、サーバーを再起動してください' : running && !st.managed ? 'ほかの方法で起動されたため、ここからは止められません' : '';
+    clearTimeout(vvTimer);
+    if (starting) vvTimer = setTimeout(vvRefresh, 1500); // 起動が終わるまで見守る
+  }
+  async function vvCall(path, method) {
+    try {
+      const r = await fetch(path, { method, cache: 'no-store' });
+      if (!r.ok) throw new Error(String(r.status));
+      const j = await r.json();
+      vvRender(j.status ?? j);
+      return j;
+    } catch { vvState.textContent = '確認できません'; vvOn.disabled = true; vvOff.disabled = true; return null; }
+  }
+  const vvRefresh = () => vvCall('/voicevox', 'GET');
+  if (vvSw) vvSw.addEventListener('click', () => { if (vvSw.disabled) return; vvSw.disabled = true; vvCall(vvSw.getAttribute('aria-checked') === 'true' ? '/voicevox/stop' : '/voicevox/start', 'POST'); });
+  if (vv) {
+    vvOn.addEventListener('click', async () => { vvOn.disabled = true; vvNote.textContent = ''; const j = await vvCall('/voicevox/start', 'POST'); if (j && j.ok === false && j.state === 'not-found') vvRefresh(); });
+    vvOff.addEventListener('click', async () => { vvOff.disabled = true; await vvCall('/voicevox/stop', 'POST'); });
+  }
+
+  // ---- 声を名前で選ぶ(エンジンの話者一覧)と、試し聞き ----
+  let voicesLoaded = false;
+  async function loadVoices() {
+    if (!voiceSel || isRemote) return;
+    try {
+      const r = await fetch('/voicevox/speakers', { cache: 'no-store' });
+      if (!r.ok) throw new Error(String(r.status));
+      const list = (await r.json()).speakers;
+      if (!Array.isArray(list) || !list.length) throw new Error('empty');
+      const frag = document.createDocumentFragment();
+      for (const sp of list) {
+        const g = document.createElement('optgroup');
+        g.label = sp.name;
+        for (const st of sp.styles) {
+          const o = document.createElement('option');
+          o.value = String(st.id);
+          o.textContent = `${sp.name}(${st.name})`;
+          g.append(o);
+          speakerNames[st.id] = sp.name;
+          speakerLabels[st.id] = `${sp.name}(${st.name})`;
+        }
+        frag.append(g);
+      }
+      voiceSel.replaceChildren(frag);
+      voiceSel.disabled = false;
+      tryBtn.disabled = false;
+      voicesLoaded = true;
+      if (!voiceSel.querySelector(`option[value="${speaker}"]`)) { const o = document.createElement('option'); o.value = String(speaker); o.textContent = `話者ID ${speaker}(一覧にありません)`; voiceSel.prepend(o); }
+      voiceSel.value = String(speaker);
+      refreshUi();
+    } catch {
+      voicesLoaded = false;
+      if (voiceSel) { voiceSel.disabled = true; voiceSel.replaceChildren(new Option('VOICEVOX を起動すると選べます', '')); }
+      if (tryBtn) tryBtn.disabled = true;
+    }
+  }
+  if (voiceSel) voiceSel.addEventListener('change', () => {
+    const n = validId(voiceSel.value);
+    if (n !== null) { speaker = n; lsSet(KEY_SPK, String(n)); usedVv = false; refreshUi(); playSample(); } // 選んだ瞬間に表示を変え、その声で試し聞きを鳴らす
+  });
+  let tryAudio = null;
+  async function playSample() {
+    if (!tryBtn || tryBtn.disabled) return;
+    tryBtn.disabled = true;
+    tryNote.textContent = '声を作っています…';
+    try { tryAudio?.pause(); } catch { /* 無視 */ }
+    try {
+      const r = await fetch('/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'こんにちは。部長です。今日もよろしくお願いします。', speaker }) });
+      if (!r.ok) throw new Error(String(r.status));
+      const url = URL.createObjectURL(await r.blob());
+      tryAudio = new Audio(url);
+      tryAudio.onended = () => URL.revokeObjectURL(url);
+      await tryAudio.play();
+      tryNote.textContent = '';
+    } catch { tryNote.textContent = '声を作れませんでした(VOICEVOX が動いていますか)'; }
+    tryBtn.disabled = !voicesLoaded;
+  }
+  if (tryBtn) tryBtn.addEventListener('click', playSample);
 
   hint.hidden = lsGet(KEY_ON) !== '1';
   refreshUi();
 
-  const project = new URLSearchParams(location.search).get('project');
-  const connect = () => {
-    const es = new EventSource(project ? `/events?project=${encodeURIComponent(project)}` : '/events');
-    es.addEventListener('snapshot', (e) => { try { onSnapshot(JSON.parse(e.data)); } catch { /* 無視 */ } });
-    es.addEventListener('office', (e) => { try { const s = JSON.parse(e.data)?.snapshot; if (s) onSnapshot(s); } catch { /* 無視 */ } });
-    es.onerror = () => { es.close(); setTimeout(connect, 3000); };
-  };
-  connect();
+  window.addEventListener('mimamori:snapshot', (e) => { try { if (e.detail) onSnapshot(e.detail); } catch { /* 無視 */ } });
+  scope.onDispose(() => { stopAll(); try { tryAudio?.pause(); } catch { /* 無視 */ } });
+}
 }

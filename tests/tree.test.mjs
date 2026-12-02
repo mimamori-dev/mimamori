@@ -37,12 +37,14 @@ let linked = false;
 try { fs.symlinkSync(outside, path.join(root, 'escape'), 'junction'); linked = true; } catch { /* 権限が無い環境ではスキップ */ }
 mk('empty/.git/x', 'x'); // 見える子が無いフォルダ
 
+const OWN = { Cookie: 'mimamori_view=own' };
+
 async function withServer(fn, opts = {}) {
   const s = await startTestServer({ port: 0, allowedRoot: base, treeRoot: root, ...opts });
   try { await fn(s); } finally { await s.close(); }
 }
 const tree = async (s, p) => {
-  const r = await raw(s.port, `/tree?path=${encodeURIComponent(p)}`);
+  const r = await raw(s.port, `/tree?path=${encodeURIComponent(p)}`, { headers: OWN }); // 本物の名前の確認は自分用の表示(標準の表示は名前を伏せる)
   return { status: r.status, body: r.text ? JSON.parse(r.text) : null };
 };
 const names = (b) => b.entries.map((e) => e.name);
@@ -169,5 +171,24 @@ test('非表示の一覧除外も大文字小文字を区別しない', async ()
     const { status, body } = await tree(s, 'caseroot');
     assert.equal(status, 200);
     assert.deepEqual(names(body), ['ok.txt']);
+  });
+});
+
+test('標準の表示: 名前を返さず(フォルダ・ファイルとも)、ref でたどれる。path 指定の検査は同じ', async () => {
+  await withServer(async (s) => {
+    const r = await raw(s.port, '/tree?path=');
+    assert.equal(r.status, 200);
+    const b = JSON.parse(r.text);
+    assert.equal(b.masked, true);
+    const real = fs.readdirSync(root).filter((n) => n !== '参考資料');
+    for (const n of real) assert.ok(!r.text.includes(n), `名前が漏れた: ${n}`);
+    const dir = b.entries.find((e) => e.kind === 'dir' && e.ref && e.name !== '参考資料');
+    assert.ok(dir);
+    const sub = await raw(s.port, `/tree?ref=${encodeURIComponent(dir.ref)}`);
+    assert.equal(sub.status, 200);
+    assert.equal(JSON.parse(sub.text).path, '…');
+    assert.equal(JSON.parse(sub.text).parentRef !== null, true);
+    assert.equal((await raw(s.port, '/tree?ref=nope')).status, 404);
+    assert.equal((await raw(s.port, '/tree?path=../outside')).status, 400);
   });
 });

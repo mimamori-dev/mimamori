@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createState, applyEvent, snapshot as snap } from '../lib/state.mjs';
+import { createState, applyEvent, snapshot as snapAny } from '../lib/state.mjs';
+import { installFakeDate } from './fake-clock.mjs';
+installFakeDate(); // Date.now() を固定の始点にし、実時間に依らない
+const snap = (s, n = Date.now(), o = {}) => snapAny(s, n, { local: true, ...o });
 
 // ts は固定の疑似時刻なので、現在時刻でなく最後のイベントの時刻で snapshot を取る(保険の時間切れを誤発火させない)
 const snapshot = (s, now = s.lastEventTs) => snap(s, now);
