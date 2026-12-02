@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createState, applyEvent, snapshot as snapshotAny } from '../lib/state.mjs';
+import { createState, applyEvent, snapshot as snapshotAny, RUSH_WINDOW_MS } from '../lib/state.mjs';
 import { installFakeDate } from './fake-clock.mjs';
 installFakeDate(); // Date.now() を固定の始点にし、実時間に依らない
 // 既定は遠隔向け(本文を出さない)。このテストは PC の画面に出る内容を見るので local にする
@@ -457,7 +457,7 @@ test('環境影響チェック部・アクセス審査部の2人が名簿・snap
 
 test('snapshot.stats: 出社のべ人数・出社した席・席ごとの完了数。部長は数えない', () => {
   const s = createState(roster);
-  assert.deepEqual(snapshot(s).stats, { arrivals: 0, arrivedSeats: [], doneBySeat: {} });
+  assert.deepEqual(snapshot(s).stats, { rush: false, arrivals: 0, arrivedSeats: [], doneBySeat: {} });
   applyEvent(s, ev('session_start', { text: '出社しました' }));
   applyEvent(s, ev('prompt', { text: '依頼を受けました', title: 'テスト' }));
   assert.equal(snapshot(s).stats.arrivals, 0, '部長だけが動いても出社は増えない');
@@ -488,7 +488,7 @@ test('snapshot.stats: 待機に戻っても出社済みのまま。session_start
   assert.equal(snapshot(s).stats.arrivals, 1, '同じ席の再出勤は数え直さない');
   applyEvent(s, ev('stop', { text: '終わりました' }));
   applyEvent(s, ev('session_start', { text: '出社しました' }));
-  assert.deepEqual(snapshot(s).stats, { arrivals: 0, arrivedSeats: [], doneBySeat: {} });
+  assert.deepEqual(snapshot(s).stats, { rush: false, arrivals: 0, arrivedSeats: [], doneBySeat: {} });
 });
 
 test('snapshot.stats には数値と席IDしか入らない(パス・内部タグを含むイベントを流しても本文が現れない)', () => {
@@ -503,7 +503,7 @@ test('snapshot.stats には数値と席IDしか入らない(パス・内部タ�
   const st = snapshot(s).stats;
   const json = JSON.stringify(st);
   for (const bad of ['example', 'Users', 'task-notification', 'secret', 'C:']) assert.ok(!json.includes(bad), bad);
-  assert.deepEqual(Object.keys(st).sort(), ['arrivals', 'arrivedSeats', 'doneBySeat']);
+  assert.deepEqual(Object.keys(st).sort(), ['arrivals', 'arrivedSeats', 'doneBySeat', 'rush']);
   assert.ok(Number.isInteger(st.arrivals));
   assert.ok(st.arrivedSeats.every((x) => typeof x === 'string' && s.seats.has(x)));
   assert.ok(Object.values(st.doneBySeat).every(Number.isInteger));
@@ -512,4 +512,21 @@ test('snapshot.stats には数値と席IDしか入らない(パス・内部タ�
 test('snapshot に stats を足しても既存のキーは変わらない', () => {
   const keys = Object.keys(snapshot(createState(roster)));
   for (const k of ['members', 'board', 'decisions', 'counters', 'log', 'nicknames', 'theme', 'delegation', 'reviewing']) assert.ok(keys.includes(k), k);
+});
+
+test('snapshot.stats.rush: その日に最初に動いたときから3分だけ立つ。同じ日の2回目以降の動きや session_start では立て直さない', () => {
+  const s = createState(roster);
+  const day1 = new Date(2026, 11, 2, 9, 0, 0).getTime();
+  assert.equal(snapshot(s, day1).stats.rush, false, 'まだ何も動いていない');
+  applyEvent(s, { ...ev('prompt', { text: '依頼', title: 'テスト' }), ts: day1 });
+  assert.equal(snapshot(s, day1 + 1000).stats.rush, true);
+  assert.equal(snapshot(s, day1 + RUSH_WINDOW_MS - 1).stats.rush, true);
+  assert.equal(snapshot(s, day1 + RUSH_WINDOW_MS).stats.rush, false);
+  const later = day1 + 2 * 60 * 60 * 1000;
+  applyEvent(s, { ...ev('session_start'), ts: later });
+  applyEvent(s, { ...delegate('report-writer'), ts: later + 1 });
+  assert.equal(snapshot(s, later + 1000).stats.rush, false, '同じ日の別セッションでは出社ラッシュにしない');
+  const day2 = new Date(2026, 11, 3, 8, 30, 0).getTime();
+  applyEvent(s, { ...ev('prompt', { text: '依頼', title: 'テスト' }), ts: day2 });
+  assert.equal(snapshot(s, day2 + 5000).stats.rush, true, '次の日の最初の動きでまた立つ');
 });

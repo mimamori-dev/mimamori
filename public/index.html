@@ -16,6 +16,8 @@
 <link rel="stylesheet" href="/ext/panels.css">
 <script defer src="/ext/panels.js"></script>
 <link rel="stylesheet" href="/static/report-card.css">
+<link rel="stylesheet" href="/static/shoot-mode.css">
+<script type="module" src="/static/shoot-mode.js"></script>
 </head>
 <body class="view-building">
 <div id="building-root">
@@ -31,7 +33,7 @@
       <button id="building-settings-open" type="button" title="社名とフロア名を設定します" aria-label="社名とフロア名の設定">⚙ 設定</button>
     </div>
   </header>
-  <main id="building-view" class="building-view" aria-label="ビルの絵(フロアを押すと中に入れます)"></main>
+  <main id="building-view" class="building-view" aria-label="ビルの絵(フロアを押すと中に入れます)"><p class="bld-loading">ビルを読み込んでいます…</p></main>
   <section id="building-settings" class="building-settings panel" aria-label="ビルの設定" hidden></section>
   <div id="building-toast" class="building-toast" role="status" hidden><span class="bt-main"></span> <button type="button" class="bt-more" hidden aria-expanded="false">くわしく</button><p class="bt-detail" hidden></p></div>
   <div id="bb-waitlist" class="bb-waitlist" role="menu" aria-label="確認待ちのフロア" hidden></div>

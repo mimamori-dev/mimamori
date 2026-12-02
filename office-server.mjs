@@ -106,9 +106,17 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
   // パス・認証情報・コマンド全文・内部タグ等は常に伏せ、プロジェクト名・フォルダ名は maskNames(OFFICE_MASK_NAMES=1。公開用スクリーンショット向け)のときだけ「プロジェクトA」等にする。
   // 受信箱(指示本文)・フックへの応答など、動作に使う値はここを通さない
   // 表示は2種類。標準は「伏せた表示」(プロジェクト名・フォルダ名を「プロジェクトA」等に、~ の下は ~/… に、金額・確認の言葉も伏せる=撮影しても安全)。
-  // 「自分用の表示」(Cookie mimamori_view=own。PC の画面だけ)は名前・~ の下のフォルダ名を出すが、鍵・コマンド全文・ユーザー名・内部タグなどは常に伏せる。
+  // 「自分用の表示」(Cookie mimamori_view=own。PC の画面だけ。PC で開くと最初はこちら。「撮影モード」は std で標準の表示)は名前・~ の下のフォルダ名を出すが、鍵・コマンド全文・ユーザー名・内部タグなどは常に伏せる。
   // 書き出すファイル・シェア画像は、どちらの表示でも「伏せた表示」と同じ規則(exportRedact)
   const redactors = new Map();
+  const osUserNames = () => [(() => { try { return os.userInfo().username; } catch { return ''; } })(), path.basename(os.homedir() || '')];
+  // フォルダ名をフロア名に使ってよいか。ユーザー名・ホーム名を含む、または伏せ字が何かを伏せるもの(キー等)は使わない
+  const folderCheckRedactor = createRedactor({ projects: [], userNames: osUserNames(), collapsePaths: false, maskAmounts: false, bareCommands: true });
+  const isSafeFolderLabel = (label) => {
+    const l = label.toLowerCase();
+    if (nameCheckTerms(osUserNames()).some((n) => l.includes(n))) return false;
+    try { return folderCheckRedactor.text(label) === label; } catch { return false; }
+  };
   // 担当の定義ファイル名(.claude/agents/<名前>.md)のうち、元の名簿に無いもの。ブラウザへは別名(agent-…)で送る。読み直しは5秒に1回まで
   const agentNameCache = new Map();
   const foreignAgentNames = () => {
@@ -128,8 +136,10 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     // OS のユーザー名と、ホームフォルダ名(通常は同じ語。違う場合もあるので両方)
     const userNames = [(() => { try { return os.userInfo().username; } catch { return ''; } })(), path.basename(os.homedir() || '')];
     const aliasIds = foreignAgentNames();
-    const key = JSON.stringify([masked, projects, userNames, [...aliasIds]]);
-    if (!redactors.has(key)) { redactors.clear(); redactors.set(key, createRedactor({ projects, userNames, aliasIds, collapsePaths: masked, maskAmounts: masked, bareCommands: true })); }
+    // 遠隔の合言葉は、どの表示(自分用も)でも値そのものを伏せる(「合言葉」の語を付けずに書かれても画面・保存に出さない)
+    const secretValues = remote?.token ? [remote.token] : [];
+    const key = JSON.stringify([masked, projects, userNames, [...aliasIds], secretValues]);
+    if (!redactors.has(key)) { redactors.clear(); redactors.set(key, createRedactor({ projects, userNames, aliasIds, secretValues, collapsePaths: masked, maskAmounts: masked, bareCommands: true })); }
     return redactors.get(key);
   };
   const VIEW_COOKIE = 'mimamori_view';
@@ -152,10 +162,10 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     policies.set(floorId, { key, salt, policy });
     return policy;
   };
-  // 社名・フロア名は設定値に置き換える(標準の表示。自分用の表示は、フロア名だけ足す)。フォルダ名由来の看板は標準の表示に出さない
+  // 社名・フロア名は設定値に置き換える(標準の表示。自分用の表示は、フロア名だけ足す)。フォルダ名由来のフロア名は自分用の表示だけ
   const decorate = (name, out, floorId, res, own) => {
     if (!out || typeof out !== 'object') return out;
-    const title = floorReg.nameOf(floorId);
+    const title = own ? floorReg.ownNameOf(floorId) : floorReg.nameOf(floorId);
     const local = !clients.get(res)?.remote;
     const put = (o) => { if (!o || typeof o !== 'object') return o; return own ? { ...o, title } : { ...o, ...(local ? { company: floorReg.company() } : {}), title }; };
     if (name === 'snapshot') return put(out);
@@ -341,7 +351,8 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
   }
 
   const handler = (isRemote) => (req, res) => {
-    setView(res, !isRemote && !maskNames && cookieOf(req, VIEW_COOKIE) === 'own', { remote: isRemote });
+    // 自分用の表示は、この PC の画面(同一オリジン)で Cookie が own のときだけ。遠隔・他サイトからの要求・撮影モード(std)は標準の表示
+    setView(res, !isRemote && !maskNames && !crossSite(req) && cookieOf(req, VIEW_COOKIE) === 'own', { remote: isRemote });
     try { route(req, res, isRemote); } catch {
       if (!res.headersSent) { res.writeHead(400); }
       res.end();
@@ -452,7 +463,7 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     onChange: () => scheduleBuildingPush(),
     onActivity: (id, a) => tracker.record(id, { toolKind: a.kind === 'tool' ? toolKindOf(a.toolName) : null, alert: a.alert }) };
   const makeProject = (info) => createFloor(floorCtx, info);
-  const floorReg = createFloorRegistry({ registry, allowedRoot, dataDir, baseRoster: readJson('roster.json'), strict: strictFloors, makeFloor: makeProject });
+  const floorReg = createFloorRegistry({ registry, allowedRoot, dataDir, baseRoster: readJson('roster.json'), strict: strictFloors, makeFloor: makeProject, isSafeFolderLabel });
   floorReg.init();
   const projects = floorReg.floors;
   if (demo) {
@@ -462,7 +473,7 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     floorReg.addDemo((k) => ({ id: `dmf${k.slice(-1)}`, name: '', color: '', root: null, roster: readJson('roster.json') }), Number(process.env.OFFICE_DEMO_FLOORS) || 3); // 3以外はデモ起動(tools/demo.mjs --floors N)のときだけ
   }
   const approvalsPending = () => (approvalOn() ? approvals.pendingCount() : 0);
-  const entriesNow = () => floorReg.visible().map((f) => ({ id: f.info.id, key: f.key, name: floorReg.nameOf(f.info.id), folderName: f.info.root ? path.basename(f.info.root) : null, ...f.glance() }));
+  const entriesNow = () => floorReg.visible().map((f) => ({ id: f.info.id, key: f.key, name: floorReg.nameOf(f.info.id), ownName: floorReg.ownNameOf(f.info.id), color: floorReg.colorOf(f.info.id), folderName: f.info.root ? path.basename(f.info.root) : null, ...f.glance() }));
   const internalBuilding = (entries = entriesNow()) => {
     const b = summarize(entries, now(), { company: floorReg.company(), approvalsPending: approvalsPending() });
     tracker.noteStaff(b.staffTotal);
@@ -706,18 +717,25 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
       const isFloor = p === '/floor-settings';
       const target = isFloor && url.searchParams.has('floor') ? floorReg.byParam(url.searchParams.get('floor')) : null;
       if (isFloor && !target) { res.writeHead(404); res.end(); return; }
-      const current = () => (isFloor ? { name: floorReg.nameOf(target.info.id), hint: FLOOR_NAME_HINT } : { company: floorReg.company(), hint: COMPANY_HINT });
+      const current = () => (isFloor ? { name: floorReg.nameOf(target.info.id), color: floorReg.colorOf(target.info.id) ?? '', hint: FLOOR_NAME_HINT } : { company: floorReg.company(), hint: COMPANY_HINT });
       if (req.method === 'GET') { allowed(res, 200, current()); return; }
       if (req.method !== 'POST') { res.writeHead(405); res.end(); return; }
       if (approvalGateReason(req, isRemote)) { res.writeHead(403); res.end(); return; }
       readSmallJson(req, res, 1024, (body) => {
+        if (isFloor && 'color' in body && !('name' in body)) {
+          if (typeof body.color !== 'string' || floorReg.setFloorColor(target.info.id, body.color) === null) { allowed(res, 400, { error: 'invalid' }); return; }
+          scheduleBuildingPush();
+          allowed(res, 200, current());
+          return;
+        }
         const value = isFloor ? body.name : body.company;
         // 実在の名前(プロジェクト名・フォルダ名・ユーザー名)に当たる値は、スクショ・シェア画像に写らないよう受けない
         const t = typeof value === 'string' ? value.toLowerCase() : '';
         const osUser = (() => { try { return os.userInfo().username; } catch { return ''; } })();
+        // 付けた名前は撮影モード・シェア画像にも出るので、フォルダ名・プロジェクト名・ユーザー名に当たる値は断る
         const realTerms = nameCheckTerms([...[...registry.values()].flatMap((i) => [i.name, i.id, i.root ? path.basename(i.root) : null]), osUser, path.basename(os.homedir() || '')]);
         if (t && realTerms.some((n) => t.includes(n))) { allowed(res, 400, { error: 'real-name' }); return; }
-        const saved = isFloor ? floorReg.setFloorName(target.info.id, value) : floorReg.setCompany(value);
+        const saved = isFloor ? (value === '' ? floorReg.clearFloorName(target.info.id) : floorReg.setFloorName(target.info.id, value)) : floorReg.setCompany(value);
         if (saved === null) { allowed(res, 400, { error: 'invalid' }); return; }
         if (isFloor) target.pushSnapshot(); else for (const f of projects.values()) f.pushSnapshot();
         scheduleBuildingPush();
@@ -750,9 +768,13 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     } else if (req.method === 'GET') {
       if (p === '/') {
         // 承認の操作に使う Cookie(PC のブラウザにだけ。遠隔には渡さない)
-        let extra = {};
-        if (!isRemote && !uiCookies.has(cookieOf(req, UI_COOKIE))) { const v = crypto.randomBytes(24).toString('hex'); uiCookies.add(v); if (uiCookies.size > 20) uiCookies.delete(uiCookies.values().next().value); extra = { 'Set-Cookie': `${UI_COOKIE}=${v}; Path=/; HttpOnly; SameSite=Strict` }; }
-        return serveFile(res, 'public', 'index.html', extra);
+        const set = [];
+        if (!isRemote && !uiCookies.has(cookieOf(req, UI_COOKIE))) { const v = crypto.randomBytes(24).toString('hex'); uiCookies.add(v); if (uiCookies.size > 20) uiCookies.delete(uiCookies.values().next().value); set.push(`${UI_COOKIE}=${v}; Path=/; HttpOnly; SameSite=Strict`); }
+        // この PC で開いたときは、最初から自分用の表示(まだ選んでいないときだけ。撮影モードの std はそのまま)。画面のボタンが書き換えるので HttpOnly にしない
+        if (!isRemote && !maskNames && cookieOf(req, VIEW_COOKIE) === null) set.push(`${VIEW_COOKIE}=own; Path=/; Max-Age=31536000; SameSite=Strict`);
+        // 標準の表示に固定する起動(OFFICE_MASK_NAMES=1。テレビ・画面共有向け)では、画面の印も「撮影モード中」にそろえる(この起動の間だけの Cookie)
+        if (!isRemote && maskNames && cookieOf(req, VIEW_COOKIE) !== 'std') set.push(`${VIEW_COOKIE}=std; Path=/; SameSite=Strict`);
+        return serveFile(res, 'public', 'index.html', set.length ? { 'Set-Cookie': set } : {});
       }
       if (p === '/shared/redact.mjs') return serveFile(res, 'lib', 'redact.mjs'); // 画面と同じ伏せ字の実装(1ファイルだけ配る)
       for (const [prefix, root] of [...STATIC_ROUTES, ...(isRemote ? [] : LOCAL_ONLY_ROUTES)]) {

@@ -44,7 +44,7 @@ const FLOOR_HTML = `
   <div id="attn-ctl" class="attn-ctl">
     <button id="attn-sound" class="tts-sw on" type="button" role="switch" aria-checked="true" title="回答待ちが増えたときに短い音を鳴らします">🔔 通知音 <b>ON</b></button>
     <button id="attn-notify" class="tts-sw" type="button" hidden>🔔 通知を許可</button>
-    <button id="view-own" class="tts-sw" type="button" role="switch" aria-checked="false" title="標準は、撮影・シェアしても安全な表示です(担当の名前・状態・件数・ファイルの種類などの決まった項目だけを表示します)。指示文・ファイル名・コマンドの中身などを自分だけ確かめたいときに押します(この PC のブラウザを閉じるまで。シェア画像・書き出すファイルは、どちらでも決まった項目だけです)">👁 自分用の表示 <b>OFF</b></button>
+    <button id="view-own" class="tts-sw" type="button" role="switch" aria-checked="false" title="この PC で開くと最初は ON(指示文・ファイル名・コマンドの中身などが出ます)。OFF は撮影モード(撮影・シェアしても安全な、決まった項目だけの表示)で、上の帯の「撮影モード」と同じです。シェア画像・書き出すファイルは、どちらでも決まった項目だけです">👁 自分用の表示 <b>OFF</b></button>
     <p id="attn-hint" class="note" hidden>ブラウザの制限で、最初に画面をクリックしたあとから鳴ります</p>
   </div>
   <div id="tts" class="tts">
@@ -77,7 +77,7 @@ const FLOOR_HTML = `
   </details>
 
   <div class="cost">
-    <div class="cost-row"><span class="cost-label">金額の目安</span><b id="st-cost">—</b></div>
+    <div class="cost-row"><span class="cost-label">このフロアの金額の目安</span><b id="st-cost">—</b></div>
     <p id="st-rate" class="rate">為替は仮のレート</p>
     <p class="note">API料金に直した目安。定額プランの実際の請求額ではありません</p>
     <p id="st-unpriced" class="warn" hidden>一部単価未登録</p>
@@ -262,5 +262,5 @@ export function unmountFloor() {
   document.documentElement.classList.remove('in-floor', 'has-attn');
   document.documentElement.style.removeProperty('--kb');
   delete document.body.dataset.title;
-  document.body.classList.remove('view-own', 'stage-zoom');
+  document.body.classList.remove('view-own', 'stage-zoom', 'stage-only');
 }

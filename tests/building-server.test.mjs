@@ -222,7 +222,10 @@ test('設定: フロア名・社名は画面の Cookie と同一オリジンが�
     const bad = await post(`/floor-settings?floor=${fa}`, { name: 'real-folder-name 部' }, same);
     assert.equal(bad.status, 400);
     assert.equal((await bad.json()).error, 'real-name');
-    assert.equal((await post(`/floor-settings?floor=${fa}`, { name: '' }, same)).status, 400);
+    const empty = await post(`/floor-settings?floor=${fa}`, { name: '' }, same); // 空は「付けた名前を外す」(架空の名前に戻る)
+    assert.equal(empty.status, 200);
+    assert.match((await empty.json()).name, /^第\d開発部$/);
+    assert.equal((await post(`/floor-settings?floor=${fa}`, { name: '   ' }, same)).status, 400, '空白だけは断る');
     assert.equal((await post('/building-settings', { company: 'x'.repeat(40) }, same)).status, 400);
     const ok = await post(`/floor-settings?floor=${fa}`, { name: '企画部' }, same);
     assert.equal(ok.status, 200);
@@ -241,6 +244,9 @@ test('設定: フロア名・社名は画面の Cookie と同一オリジンが�
     assert.equal(files.length, 2, 'フロアごとに別のファイル(1つの project.json を共有しない)');
     for (const x of files) assert.ok(!/real-folder-name|other-one|[A-Za-z]:[\\/]/.test(fs.readFileSync(path.join(dataDir, 'floors', x), 'utf8')), '保存ファイルにフォルダ名・パスを入れない');
     assert.equal((await post('/floor-settings?floor=nonexistent', { name: '企画部' }, same)).status, 404);
+    // 付けた名前を空欄で外すと、ビルの名前も架空の名前に戻る
+    assert.equal((await post(`/floor-settings?floor=${fa}`, { name: '' }, same)).status, 200);
+    assert.match((await get(s, '/building')).json.floors.find((x) => x.key === fa).name, /^第\d開発部$/);
   });
 });
 
@@ -372,4 +378,35 @@ test('ふつうの起動: 架空の1日は入らない(何も動いていなけ�
   const t = createDailyTracker();
   assert.ok(t.timeline([{ id: 'a', key: 'fl-a', name: 'a' }]).floors[0].slots.every((v) => v === 0));
   assert.ok(demoDaySlots(0).some((v) => v > 0), '部品そのものは値を作れるが、demoFill なしでは使われない');
+});
+
+test('フロアの色: 許可した id と空文字だけ受け、許可外は 400。/building に id だけ付き、未設定は省略。遠隔でも id 以外は出ない', async () => {
+  await withServer(async (s) => {
+    const a = proj('color-a'); const b = proj('color-b');
+    await evPost(s, a); await evPost(s, b);
+    const [fa, fb] = (await get(s, '/building')).json.floors.map((f) => f.key);
+    const base = `http://127.0.0.1:${s.port}`;
+    const cookie = await uiCookie(s);
+    const same = { ...J, Cookie: cookie, Origin: base, 'Sec-Fetch-Site': 'same-origin' };
+    const post = (floor, body) => fetch(`${base}/floor-settings?floor=${floor}`, { method: 'POST', headers: same, body: JSON.stringify(body) });
+    assert.ok(!('color' in (await get(s, '/building')).json.floors[0]), '未設定は省略');
+    for (const bad of ['red', '#ff0000', 'Mint', 5, null, 'mint '])
+      assert.equal((await post(fa, { color: bad })).status, 400, `許可外 ${JSON.stringify(bad)}`);
+    const ok = await post(fa, { color: 'sakura' });
+    assert.equal(ok.status, 200);
+    assert.equal((await ok.json()).color, 'sakura');
+    assert.equal((await (await fetch(`${base}/floor-settings?floor=${fa}`, { headers: { Cookie: cookie } })).json()).color, 'sakura');
+    const sum = (await get(s, '/building')).json;
+    assert.deepEqual(checkBuildingSummary(sum), []);
+    assert.equal(sum.floors.find((f) => f.key === fa).color, 'sakura');
+    assert.ok(!('color' in sum.floors.find((f) => f.key === fb)), '他のフロアは変わらない');
+    assert.equal((await post(fa, { name: '企画部' })).status, 200);
+    assert.equal((await get(s, '/building')).json.floors.find((f) => f.key === fa).color, 'sakura', '名前を変えても色は残る');
+    assert.equal((await post(fa, { color: '' })).status, 200, '空文字=おまかせ');
+    assert.ok(!('color' in (await get(s, '/building')).json.floors.find((f) => f.key === fa)));
+    await post(fa, { color: 'mint' });
+    const std = (await get(s, '/building')).json; // 標準の表示(自分用の Cookie なし)でも id は出る
+    assert.equal(std.floors.find((f) => f.key === fa).color, 'mint');
+    assert.deepEqual(Object.keys(std.floors.find((f) => f.key === fa)).sort(), ['alert', 'alertCount', 'color', 'idleSec', 'key', 'name', 'staff', 'status']);
+  });
 });

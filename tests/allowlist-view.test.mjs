@@ -82,7 +82,7 @@ function checker({ names, gen, seatIds = new Set() }) {
     new RegExp(`^(?:${N}|担当)の作業$`),
     /^(?:ファイルの読み取り|ファイルの書き込み|コマンドの実行|検索|操作)の許可待ち$/,
     /^(?:質問への回答待ち|社長の確認待ち|判断待ち|確認待ち)$/,
-    /^(?:社長の指示|社長からの質問|部長が回答しました\(内容は自分用の表示で確認できます\)|部長が社長に報告しました|担当の成果物|作業の見積もり|SNS投稿の下書き|保存に失敗しました|できませんでした|\(金額\)|\(伏せ字\)|\(投稿文は自分用の表示で確認できます\)|\(結果は自分用の表示で確認できます\)|\(不明なモデル\))$/,
+    /^(?:社長の指示(?:\(内容は自分用の表示で確認できます\))?|社長からの質問|部長が回答しました\(内容は自分用の表示で確認できます\)|部長が社長に報告しました|担当の成果物|作業の見積もり|SNS投稿の下書き|保存に失敗しました|できませんでした|\(金額\)|\(伏せ字\)|\(投稿文は自分用の表示で確認できます\)|\(結果は自分用の表示で確認できます\)|\(不明なモデル\))$/,
     /^(?:重い操作の承認\(内容は自分用の表示で確認できます\)|コマンドを実行する)$/, // 承認カードの題(伏せ字の保険がコマンドの説明の形に整える)
     /^成果物(?:\(\.[a-z0-9]{1,10}\))?$/, /^選択肢\d{1,2}$/, /^プロジェクト[A-Z]$/,
     /^\((?:フォルダ|ドライブ)\d{1,4}\)$/, /^\(ファイル\d{1,4}\)(?:\.[a-z0-9]{1,10})?$/, /^(?:参考資料|成果物|その他)$/,
@@ -268,7 +268,7 @@ test('名前・種類名の許可リスト: 元の名簿に無い名前は決ま
     nicknames: { 実装担当: 'ツバサくん', ACME買収の極秘調査担当: 'ACME買収の極秘調査担当' },
     activity: [{ ts: 1, who: 'ACME買収の極秘調査担当', kind: 'tool', tool: 'write', ext: '.ts' }],
     delegation: { seq: 1, seat: 'acme-billing', type: 'acme-billing' },
-    stats: { arrivals: 1, arrivedSeats: ['acme-billing'], doneBySeat: { 'acme-billing': 2 } },
+    stats: { rush: 'yes', arrivals: 1, arrivedSeats: ['acme-billing'], doneBySeat: { 'acme-billing': 2 } },
   }, p);
   assert.equal(sn.company, '');
   assert.deepEqual(sn.members[0], { ...sn.members[0], seat: 'implementer', nickname: 'ツバサくん', role: '実装担当', dept: 'dev' });
@@ -279,6 +279,7 @@ test('名前・種類名の許可リスト: 元の名簿に無い名前は決ま
   assert.equal(sn.activity[0].who, '担当1'); // 名札と同じ決まった名前
   assert.equal(sn.delegation.seat, m.seat); // 画面が席を合わせられるよう、同じ値は同じ別名
   assert.deepEqual(sn.stats.arrivedSeats, [m.seat]);
+  assert.equal(sn.stats.rush, false); // 真偽値の true 以外は通さない
   const e = publicEvent({ ts: 1, kind: 'subagent_start', agentId: 'taro-secret-agent', agentType: 'acme-billing', targetType: 'acme-confidential-x' }, p);
   assert.equal(e.agentType, m.seat);
   assert.match(e.agentId, /^a-[0-9a-f]{10}$/);

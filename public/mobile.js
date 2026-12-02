@@ -56,8 +56,17 @@ if (lite) return; // 3D が無いので拡大の部品は付けない
 // タップで拡大(2本指で動かす・つまんで拡大縮小)。閉じるはもう一度ボタンかタップ
 const stage = $('#stage');
 const btn = $('#m-zoom');
+// PC: 「絵だけ」で表と数字を隠し、オフィスの絵を画面いっぱいに映す(撮影・テレビ向け)。もう一度押すと戻る
+function setPicOnly(on) {
+  document.body.classList.toggle('stage-only', on);
+  btn.textContent = on ? '✕ 表と数字を戻す' : '🖼 絵だけ表示';
+  btn.setAttribute('aria-pressed', String(on));
+  btn.setAttribute('aria-label', on ? '表と数字を戻す' : '表と数字を隠して、オフィスの絵だけを大きく映す');
+  window.dispatchEvent(new Event('mimamori:stage-zoom'));
+}
+if (!mq.matches) setPicOnly(false);
 function setZoom(on) {
-  if (on && !mq.matches) return;
+  if (!mq.matches) { setPicOnly(on); return; }
   stage.classList.toggle('zoomed', on);
   document.body.classList.toggle('stage-zoom', on);
   btn.textContent = on ? '✕ 閉じる' : '🔍 拡大';
@@ -65,7 +74,7 @@ function setZoom(on) {
   window.dispatchEvent(new Event('resize'));
   window.dispatchEvent(new Event('mimamori:stage-zoom'));
 }
-btn.addEventListener('click', (e) => { e.stopPropagation(); setZoom(!stage.classList.contains('zoomed')); });
+btn.addEventListener('click', (e) => { e.stopPropagation(); setZoom(mq.matches ? !stage.classList.contains('zoomed') : !document.body.classList.contains('stage-only')); });
 let down = null;
 stage.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: Date.now() }; });
 stage.addEventListener('pointerup', (e) => {
@@ -74,5 +83,8 @@ stage.addEventListener('pointerup', (e) => {
   down = null;
   if (!moved && !stage.classList.contains('zoomed')) setZoom(true); // 拡大中のタップは人形の操作と区別できないので閉じない(ボタンで閉じる)
 });
-mq.addEventListener('change', () => { if (!mq.matches) setZoom(false); });
+mq.addEventListener('change', () => {
+  if (mq.matches) { document.body.classList.remove('stage-only'); setZoom(false); return; }
+  stage.classList.remove('zoomed'); document.body.classList.remove('stage-zoom'); setPicOnly(false);
+});
 }

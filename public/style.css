@@ -590,19 +590,13 @@ button.ex-row:hover, button.ex-row:focus-visible { background: #ece6f8; outline:
 .ex-pick-on { background: #d9ccf3; border-color: #a78fdc; font-weight: bold; }
 
 /* ---------- オフィスの雰囲気(テーマ)。フォルダごとに自動で決まる。既定のフォルダは変えない ---------- */
-.company-sign { font-weight: bold; font-size: 22px; letter-spacing: 0.08em; color: var(--sign-ink, #fff); background: var(--sign-bg, #8c78d0); padding: 5px 20px; border-radius: 12px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22); white-space: nowrap; pointer-events: none; }
-html[data-theme="wood"] { --sign-bg: #8a5c34; --sign-ink: #fff3dc; }
-html[data-theme="wood"] body { background: linear-gradient(160deg, #f6e3c8 0%, #ecd0a6 55%, #d9b98c 100%); }
-html[data-theme="night"] { --sign-bg: #12142a; --sign-ink: #7fe3ff; --panel: rgba(236, 238, 255, 0.9); }
-html[data-theme="night"] body { background: linear-gradient(160deg, #1b1e3a 0%, #2a2150 55%, #14253d 100%); }
-html[data-theme="sea"] { --sign-bg: #2f9db8; --sign-ink: #ffffff; }
+/* 社名はオフィスの絵に重ねない(上の帯に出す)。どのテーマも明るい昼の色。'night' は名前だけ残した明るいラベンダー */
+html[data-theme="wood"] body { background: linear-gradient(160deg, #fff4e2 0%, #f8e6cc 55%, #f0dcc0 100%); }
+html[data-theme="night"] body { background: linear-gradient(160deg, #f6efff 0%, #ece4fb 55%, #e2ecfb 100%); }
 html[data-theme="sea"] body { background: linear-gradient(160deg, #e3f6fa 0%, #cfeaf3 55%, #bfe3ee 100%); }
-html[data-theme="washitsu"] { --sign-bg: #3f2a1a; --sign-ink: #f4ecd2; }
-html[data-theme="washitsu"] body { background: linear-gradient(160deg, #efe8d4 0%, #e3dcc0 55%, #d3cba6 100%); }
-html[data-theme="forest"] { --sign-bg: #4f7a45; --sign-ink: #f2ffe8; }
+html[data-theme="washitsu"] body { background: linear-gradient(160deg, #f6f0de 0%, #ece5cc 55%, #e2dabb 100%); }
 html[data-theme="forest"] body { background: linear-gradient(160deg, #e8f3de 0%, #d4e8cb 55%, #c3dcc0 100%); }
-html[data-theme="sunset"] { --sign-bg: #c9553a; --sign-ink: #fff1e4; }
-html[data-theme="sunset"] body { background: linear-gradient(160deg, #ffe3cc 0%, #ffc9b0 55%, #f4a9a3 100%); }
+html[data-theme="sunset"] body { background: linear-gradient(160deg, #ffe9d8 0%, #ffd9c4 55%, #fbc6bd 100%); }
 .ib-status .ib-keep { flex-basis: 100%; font-size: 10.5px; color: var(--ink-soft); }
 
 /* ---- スマホ(縦画面)の見え方: 担当リストを先に出し、小さな絵の重なりを減らす ---- */
@@ -684,4 +678,21 @@ html[data-theme="sunset"] body { background: linear-gradient(160deg, #ffe3cc 0%,
   #board .col[data-col="done"] h2::after { content: "▼ 開く"; order: 4; font-size: 10.5px; font-weight: normal; color: var(--ink-soft); margin-left: auto; }
   #board .col[data-col="done"].open h2::after { content: "▲ 閉じる"; }
   #board .col[data-col="done"]:not(.open) ul { display: none; }
+}
+
+/* PC: 「絵だけ表示」のボタン(左の欄と下の入力欄の間)と、表と数字を隠してオフィスの絵だけを大きく映す見せ方(mobile.js が body に stage-only を付ける) */
+@media (min-width: 761px) {
+  .m-zoom { display: block; position: fixed; z-index: 45; left: calc(var(--gap) * 2 + var(--left-w)); bottom: var(--gap); font: inherit; font-size: 13px; font-weight: bold; color: #4b3a86; background: rgba(255, 255, 255, 0.94); border: 1.5px solid #9a7fe0; border-radius: 16px; padding: 6px 14px; min-height: 34px; cursor: pointer; box-shadow: 0 4px 14px rgba(110, 90, 150, 0.2); }
+  .m-zoom:hover { background: #f1ecfb; }
+  body.stage-only #leftcol, body.stage-only #board, body.stage-only #feed, body.stage-only #decision, body.stage-only #waitbar, body.stage-only #inbox, body.stage-only #approval { display: none !important; }
+  body.stage-only .m-zoom { left: auto; right: var(--gap); } /* 左下は撮影モード中の印があるので右下へ */
+  /* 判断待ちのカードが出ている間は、案件ボードを見出しの高さまで縮め、オフィスの絵と名札が小さくならないようにする */
+  .floor-root:has(#decision:not([hidden])) #board { height: 92px; }
+  .floor-root:has(#decision:not([hidden])) #decision { max-height: 30vh; }
+}
+@media (min-width: 761px) {
+  .floor-root:has(#decision:not([hidden])) #board li:nth-child(n+2) { display: none; } /* 縮めた案件ボードは各列の先頭の1件だけ(途中で切れた2件目を出さない) */
+}
+@media (min-width: 761px) and (max-width: 1060px) {
+  .m-zoom { display: none; } /* 狭い PC では左の欄と下の入力欄の間に置く場所が無い(重なる)ため出さない */
 }

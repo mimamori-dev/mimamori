@@ -1,102 +1,72 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createArrivalTracker, counterText, closingText } from '../public/arrival.js';
+import { createArrivalTracker, counterText, closingText, ARRIVAL_TEXT } from '../public/arrival.js';
 
 const W = (id, extra = {}) => ({ id, state: 'working', ...extra });
 const I = (id, extra = {}) => ({ id, state: 'idle', ...extra });
-const ids = ['a', 'b', 'c', 'd'];
-const allIdle = () => ids.map((i) => I(i));
+const D = (id, extra = {}) => ({ id, state: 'done', ...extra });
 
-test('最初に待機以外になった席だけが出社になり、同じ席は二度数えない', () => {
+test('待機→作業に変わった席だけが started。working は今働いている人数(完了・待機は数えない)', () => {
   const t = createArrivalTracker({ rosterSize: 4 });
-  assert.deepEqual(t.onSnapshot(allIdle(), 0).arrived, []);
-  const r = t.onSnapshot([W('a'), I('b'), I('c'), I('d')], 1000);
-  assert.deepEqual(r.arrived, ['a']);
-  assert.equal(r.arrivedCount, 1);
-  assert.equal(r.total, 4);
-  const r2 = t.onSnapshot([{ id: 'a', state: 'done' }, W('b'), I('c'), I('d')], 2000);
-  assert.deepEqual(r2.arrived, ['b']);
-  assert.equal(r2.arrivalsTotal, 2);
-  assert.deepEqual(t.onSnapshot([W('a'), W('b'), I('c'), I('d')], 3000).arrived, []);
+  let r = t.onSnapshot([I('a'), I('b'), I('c'), I('d')], 0);
+  assert.deepEqual([r.started, r.working, r.total], [[], 0, 4]);
+  r = t.onSnapshot([W('a'), I('b'), I('c'), I('d')], 1000);
+  assert.deepEqual([r.started, r.working], [['a'], 1]);
+  r = t.onSnapshot([W('a'), W('b'), { id: 'c', state: 'waiting' }, I('d')], 2000);
+  assert.deepEqual([r.started, r.working], [['b', 'c'], 3]);
+  r = t.onSnapshot([D('a'), W('b'), I('c'), I('d')], 3000);
+  assert.deepEqual([r.started, r.working, r.workedTotal], [[], 1, 3]);
+  assert.equal(t.isWorking('a'), false);
+  r = t.onSnapshot([W('a'), W('b'), I('c'), I('d')], 4000);
+  assert.deepEqual(r.started, ['a'], '一度手が止まった席が、また振られたら作業開始');
+  assert.equal(r.workedTotal, 3, 'のべ人数は同じ席を二度数えない');
 });
 
-test('rush: 10秒以内に3人なら true、2人なら false(境界は10秒ちょうどを含む)', () => {
-  const mk = () => createArrivalTracker({ rosterSize: 6 });
-  const t = mk();
-  t.onSnapshot([W('a')], 0);
-  t.onSnapshot([W('a'), W('b')], 5000);
-  assert.equal(t.onSnapshot([W('a'), W('b'), W('c')], 10000).rush, true);
-  const u = mk();
-  u.onSnapshot([W('a')], 0);
-  assert.equal(u.onSnapshot([W('a'), W('b')], 9000).rush, false);
-  const v = mk();
-  v.onSnapshot([W('a')], 0);
-  v.onSnapshot([W('a'), W('b')], 5000);
-  assert.equal(v.onSnapshot([W('a'), W('b'), W('c')], 10001).rush, false, '最初の1人が10秒の窓から外れる');
+test('出社ラッシュ: サーバーが「その日の最初の動き」と言っている間に、最初に誰かが働き始めた1回だけ', () => {
+  const t = createArrivalTracker({ rosterSize: 4 });
+  assert.equal(t.onSnapshot([W('a')], 0).rush, false, 'その日の最初の動きでなければ鳴らない');
+  const u = createArrivalTracker({ rosterSize: 4 });
+  assert.equal(u.onSnapshot([I('a')], 0, { rushDay: true }).rush, false, '誰も働き始めていない');
+  assert.equal(u.onSnapshot([W('a')], 100, { rushDay: true }).rush, true);
+  assert.equal(u.onSnapshot([W('a'), W('b')], 200, { rushDay: true }).rush, false, '同じ窓の2人目では鳴らし直さない');
+  assert.equal(u.onSnapshot([I('a'), I('b')], 300, { rushDay: true }).rush, false);
+  assert.equal(u.onSnapshot([W('a')], 400, { rushDay: true }).rush, false);
 });
 
-test('rush: 同じ帯は10秒のあいだ再発火しない', () => {
-  const t = createArrivalTracker({ rosterSize: 8 });
-  t.onSnapshot([W('a')], 0);
-  t.onSnapshot([W('a'), W('b')], 1000);
-  assert.equal(t.onSnapshot([W('a'), W('b'), W('c')], 2000).rush, true);
-  assert.equal(t.onSnapshot([W('a'), W('b'), W('c'), W('d')], 3000).rush, false);
-  t.onSnapshot([W('a'), W('b'), W('c'), W('d'), W('e')], 4000);
-  assert.equal(t.onSnapshot([W('a'), W('b'), W('c'), W('d'), W('e'), W('f')], 14000).rush, false, '窓の中の出社が2人になった');
-});
-
-test('full: 名簿の全席が出社済みになった1回だけ true', () => {
+test('満員御礼: 名簿の全員が同時に働いた1回だけ。1人だけの名簿・空の名簿では鳴らない', () => {
   const t = createArrivalTracker({ rosterSize: 3 });
   assert.equal(t.onSnapshot([W('a'), W('b'), I('c')], 0).full, false);
   assert.equal(t.onSnapshot([W('a'), W('b'), W('c')], 100).full, true);
-  assert.equal(t.onSnapshot([W('a'), W('b'), W('c')], 200).full, false);
-  assert.equal(t.onSnapshot([I('a'), I('b'), I('c')], 300).full, false);
+  assert.equal(t.onSnapshot([I('a'), I('b'), I('c')], 200).full, false);
+  assert.equal(t.onSnapshot([W('a'), W('b'), W('c')], 300).full, false);
+  assert.equal(createArrivalTracker({ rosterSize: 1 }).onSnapshot([W('a')], 0).full, false);
+  assert.equal(createArrivalTracker({ rosterSize: 0 }).onSnapshot([], 0).full, false);
 });
 
-test('名簿が空なら full にならない', () => {
-  const t = createArrivalTracker({ rosterSize: 0 });
-  assert.equal(t.onSnapshot([], 0).full, false);
+test('業務終了: 誰かが働いたあと、全員の手が quietMs 止まると closing。会議中・レビュー中・保留中は出さない', () => {
+  const t = createArrivalTracker({ rosterSize: 2, quietMs: 20000 });
+  assert.equal(t.onSnapshot([I('a'), I('b')], 0).closing, false, 'まだ誰も働いていない');
+  t.onSnapshot([W('a'), I('b')], 1000);
+  assert.equal(t.onSnapshot([D('a'), I('b')], 2000).closing, false);
+  assert.equal(t.onSnapshot([D('a', { meeting: true }), I('b')], 30000).closing, false, '会議中');
+  assert.equal(t.onSnapshot([I('a'), I('b')], 31000).closing, false, '会議が終わった時点から数え直す');
+  assert.equal(t.onSnapshot([I('a'), I('b')], 50999).closing, false);
+  assert.equal(t.onSnapshot([I('a'), I('b')], 51000).closing, true);
+  assert.equal(t.onSnapshot([I('a'), W('b')], 52000).closing, false, 'また働き始めたら消える');
 });
 
-test('退勤: 完了後 leaveAfterMs たつと left。会議中・レビュー中・保留中は退勤しない', () => {
-  const t = createArrivalTracker({ rosterSize: 4, leaveAfterMs: 20000 });
-  t.onSnapshot([W('a'), W('b'), W('c'), W('d')], 0);
-  const done = (extra = {}) => [{ id: 'a', state: 'done' }, { id: 'b', state: 'done', meeting: true }, { id: 'c', state: 'done', reviewing: true }, { id: 'd', state: 'done', hold: true }];
-  assert.deepEqual(t.onSnapshot(done(), 1000).left, []);
-  assert.deepEqual(t.onSnapshot(done(), 20999).left, [], '19.999秒ではまだ');
-  const r = t.onSnapshot(done(), 21000);
-  assert.deepEqual(r.left, ['a'], '会議中(b)・レビュー中(c)・保留中(d)は残る');
-  assert.equal(t.isPresent('a'), false);
-  assert.equal(t.isPresent('b'), true);
-  assert.equal(r.present, 3);
-  assert.deepEqual(t.onSnapshot(done(), 99999).left.sort(), [], '会議中などのあいだは何時間でも退勤しない');
-});
-
-test('退勤: 会議が終わった時点から20秒数える。呼び直されたら再出社(のべ人数は増えない)', () => {
-  const t = createArrivalTracker({ rosterSize: 2, leaveAfterMs: 20000 });
-  t.onSnapshot([W('a'), I('b')], 0);
-  t.onSnapshot([{ id: 'a', state: 'done', meeting: true }, I('b')], 5000);
-  assert.deepEqual(t.onSnapshot([{ id: 'a', state: 'done' }, I('b')], 30000).left, [], '会議が終わった30秒から数え直す');
-  assert.deepEqual(t.onSnapshot([{ id: 'a', state: 'done' }, I('b')], 50000).left, ['a']);
-  const r = t.onSnapshot([W('a'), I('b')], 51000);
-  assert.deepEqual(r.returned, ['a']);
-  assert.deepEqual(r.arrived, []);
-  assert.equal(r.arrivalsTotal, 1);
-  assert.equal(t.isPresent('a'), true);
-});
-
-test('silent: 画面を開いた時点で出社済みの席は演出なしで記録する(rush・full を鳴らさない)', () => {
+test('silent: 画面を開いた時点の状態は演出なしで記録する(started・rush・full を出さない)', () => {
   const t = createArrivalTracker({ rosterSize: 3 });
-  const r = t.onSnapshot([W('a'), W('b'), I('c', { arrived: true })], 0, { silent: true });
-  assert.deepEqual(r.arrived, []);
-  assert.equal(r.rush, false);
-  assert.equal(r.full, false);
-  assert.equal(r.arrivedCount, 3);
-  assert.equal(r.arrivalsTotal, 3);
-  assert.equal(t.onSnapshot([W('a'), W('b'), W('c')], 1000).full, false, 'もう full は済んだ扱い');
+  const r = t.onSnapshot([W('a'), W('b'), I('c', { arrived: true })], 0, { silent: true, rushDay: true });
+  assert.deepEqual([r.started, r.rush, r.full, r.working, r.workedTotal], [[], false, false, 2, 3]);
+  const r2 = t.onSnapshot([W('a'), W('b'), W('c')], 1000, { rushDay: true });
+  assert.deepEqual(r2.started, ['c'], '開いた時点で働いていた席は作業開始に数えない');
+  assert.equal(r2.full, true);
 });
 
-test('固定文言は数字だけを差し込む', () => {
-  assert.equal(counterText(2, 6), '今日出社した人 2/6人(今いる人数とは別)');
-  assert.equal(closingText(7), '本日の業務終了 ― 出社のべ7人');
+test('固定文言は数字だけを差し込む。未出社・退勤の札は無い', () => {
+  assert.equal(counterText(2, 6), '今働いている人 2/6人');
+  assert.equal(closingText(7), '本日の業務終了 ― のべ7人が働きました');
+  assert.ok(!JSON.stringify(ARRIVAL_TEXT).includes('未出社'));
+  assert.ok(!('absent' in ARRIVAL_TEXT) && !('left' in ARRIVAL_TEXT));
 });

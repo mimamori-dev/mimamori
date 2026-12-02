@@ -49,6 +49,24 @@ test('フロア名の初期値は架空(第N開発部)で、フォルダ名・�
   assert.ok(!f.key.includes('secret'));
 });
 
+test('自分用の表示の名前(ownNameOf)は開いたフォルダの名前(末尾だけ)。標準の名前(nameOf)は架空のまま。付けた名前は両方で優先', () => {
+  const { reg } = mk({ strict: true, isSafeFolderLabel: (l) => !/danger/.test(l) });
+  const f = reg.resolveFloor({ cwd: mkProj('my-app') }).floor;
+  assert.equal(reg.ownNameOf(f.info.id), 'my-app');
+  assert.equal(reg.nameOf(f.info.id), '第1開発部', '撮影モード・シェア画像・スマホの名前にフォルダ名は使わない');
+  assert.equal(reg.customNameOf(f.info.id), null);
+  reg.setFloorName(f.info.id, '企画部');
+  assert.equal(reg.ownNameOf(f.info.id), '企画部');
+  assert.equal(reg.nameOf(f.info.id), '企画部');
+  // 安全でない(伏せ字に当たる)・長すぎる・ホームそのものは、自分用の表示でも架空名
+  const d = reg.resolveFloor({ cwd: mkProj('danger-zone') }).floor;
+  assert.match(reg.ownNameOf(d.info.id), /^第\d開発部$/);
+  const long = reg.resolveFloor({ cwd: mkProj('x'.repeat(30)) }).floor;
+  assert.match(reg.ownNameOf(long.info.id), /^第\d開発部$/);
+  const h = reg.resolveFloor({ cwd: os.homedir() }).floor;
+  if (h) assert.match(reg.ownNameOf(h.info.id), /^第\d開発部$/, 'ホームそのものはフォルダ名にしない');
+});
+
 test('決められないイベントは捨てる: 相対パス・transcript が読む場所の外・別プロジェクトを指す・未知の宣言・上限', () => {
   const { reg } = mk({ strict: true });
   const a = mkProj('a1'); const b = mkProj('b1');

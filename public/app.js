@@ -1,7 +1,7 @@
 // 画面の入口とハッシュの経路(ビルの画面担当)。#/ はビル、#/floor/<key> はフロア、#/floor/<key>/seat/<seat> は担当。
 // データの型は lib/building-contract.mjs の BuildingSummary(/building/events の 'building')。
 // ビルの SSE は 1Hz・数百バイトなので開いたままにする。フロアの SSE と 3D は floor.js が、入っている間だけ作る。
-import { renderBar, renderBuilding, waitingFloors } from './building.js';
+import { renderBar, renderBuilding, waitingFloors, soleFloorKey } from './building.js';
 
 const FLOOR_KEY_RE = /^(?:fl-[0-9a-f]{10}|demo-[1-8])$/;
 const $ = (s) => document.querySelector(s);
@@ -48,9 +48,20 @@ function paintFloorName() {
   n.textContent = `${i + 1}F ${latest.floors[i].name}`;
   n.hidden = false;
 }
+// フロアが1つだけ、または今動いているフロアが1つだけなら、最初に開いたときはビルを飛ばしてそのフロアの中を開く(毎回1クリック遠回りにならないように)。
+// 「ビルに戻る」(#/)の後や、ハッシュを指定して開いたときは飛ばさない
+let firstSummary = true;
+
+function openSoleFloor(summary) {
+  if (!firstSummary) return;
+  firstSummary = false;
+  const key = soleFloorKey(summary.floors);
+  if (key && FLOOR_KEY_RE.test(key) && (location.hash === '' || location.hash === '#')) location.replace(`#/floor/${key}`);
+}
 function accept(summary) {
   if (!summary || summary.v !== 1 || !summary.bar || !Array.isArray(summary.floors)) return;
   latest = summary;
+  openSoleFloor(summary);
   for (const cb of listeners) { try { cb(summary); } catch { /* 同上 */ } }
   // フロアの中の左の欄の利用枠を、上の帯と同じ値にする(office.js が受け取る)
   if (mounted) window.dispatchEvent(new CustomEvent('mimamori:building-quota', { detail: summary.bar.quota }));
@@ -88,6 +99,7 @@ function showBuilding() {
 // ---- エレベーターの演出: フロアの 3D を読み込む間(数秒)、真っ白な画面の代わりに出す ----
 // 出す文字は固定の文と、フロア名・階の番号(許可リストの項目)だけ
 let lift = null;
+const LIFT_MAX_MS = 1600;
 function liftEl() {
   if (lift) return lift;
   const mk = (tag, cls, text) => { const n = document.createElement(tag); n.className = cls; if (text) n.textContent = text; return n; };
@@ -115,8 +127,8 @@ function liftShow(key) {
   l.name.textContent = i >= 0 ? latest.floors[i].name : '';
   l.root.classList.remove('leaving');
   l.root.hidden = false;
-  // 1階から目的の階まで、表示の数字を上げていく(多い階でも約1.2秒で着く)
-  const step = Math.max(80, Math.min(320, Math.floor(1200 / target)));
+  // 1階から目的の階まで、表示の数字を上げていく(多い階でも約0.7秒で着く)
+  const step = Math.max(60, Math.min(200, Math.floor(700 / target)));
   for (let n = 1; n <= target; n++) l.timers.push(setTimeout(() => { l.ind.textContent = `${n}F`; }, (n - 1) * step));
   const shownAt = Date.now();
   const open = () => {
@@ -126,10 +138,12 @@ function liftShow(key) {
     l.root.classList.add('leaving'); // 扉が開いて消える
     l.timers.push(setTimeout(() => { l.root.hidden = true; l.root.classList.remove('leaving'); }, 480));
   };
-  // フロアの最初のデータが届き、描き始めたら扉を開ける(短すぎるとちらつくので最低0.9秒は見せる)。届かなくても10秒で開ける
-  l.off = () => { l.off = null; l.timers.push(setTimeout(open, Math.max(250, 900 - (Date.now() - shownAt)))); };
+  // フロアの最初のデータが届き、描き始めたら扉を開ける(短すぎるとちらつくので最低0.6秒は見せる)。
+  // 届かなくても1.6秒で開ける(3D の読み込みを待って何秒も演出が続くと、動画の最初が空白になるため。中身は後から出てくる)。押しても飛ばせる
+  l.off = () => { l.off = null; l.timers.push(setTimeout(open, Math.max(200, 600 - (Date.now() - shownAt)))); };
   window.addEventListener('mimamori:snapshot', l.off, { once: true });
-  l.timers.push(setTimeout(open, 10000));
+  l.timers.push(setTimeout(open, LIFT_MAX_MS));
+  l.root.onclick = open;
 }
 function liftHide() { if (!lift) return; liftClear(lift); lift.root.hidden = true; lift.root.classList.remove('leaving'); }
 

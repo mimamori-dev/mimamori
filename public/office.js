@@ -556,6 +556,7 @@ const ASSIGN_MAX_MS = 15000;
 let lastDelegSeq = 0; // 画面が見た最新の委任番号(再接続・再読み込みでは歩かず、番号だけ合わせる)
 const lastAssignAt = new Map(); // avatar id -> 最後に指示を受けに歩いた時刻
 const asHold = new Map(); // 指示を受けに来る担当 avatar id -> { startedAt, arrivedAt }
+const NO_ASSIGN_WALK = true; // 仕事を振られた担当は席を立たず、その場で作業のしぐさに変わる(部長の席まで歩く動きは使わない)
 const visiting = (id) => rvWanted.has(id); // レビューを受ける担当は、検証系(qa-tester など)だと作業中の表示でも会議室へ入る
 const useChain = (a, c) => Object.assign(a, { chain: c.chain, cum: c.cum, len: c.len, focus: c.focus });
 const chainOf = (pts, focus) => {
@@ -688,12 +689,14 @@ function layout() {
   const hud = $('#hud').getBoundingClientRect();
   const board = $('#board').getBoundingClientRect();
   const feed = $('#feed').getBoundingClientRect();
-  let x0 = hud.right + 6;
-  let x1 = feed.left - 6;
+  const picOnly = document.body.classList.contains('stage-only'); // 「絵だけ表示」: 表と数字を隠して、空いた画面いっぱいに映す
+  let x0 = picOnly ? 60 : hud.right + 6;
+  let x1 = picOnly ? w - 60 : feed.left - 6;
   if (x1 - x0 < 360) { x0 = 0; x1 = w; }
-  const y0 = board.bottom + 6;
+  const barB = document.getElementById('building-bar')?.getBoundingClientRect().bottom ?? 0;
+  const y0 = picOnly ? barB + 100 : board.bottom + 6; // 上の「今働いている人」の札の分を空ける
   const ib = $('#inbox');
-  const y1 = (ib.hidden ? h - 4 : Math.min(h - 4, ib.getBoundingClientRect().top - 4)) - LABEL_PAD;
+  const y1 = (picOnly || ib.hidden ? h - 4 : Math.min(h - 4, ib.getBoundingClientRect().top - 4)) - LABEL_PAD;
   const s = Math.min((x1 - x0) / VIEW_W, (y1 - y0) / (VIEW_H + LABEL_BELOW));
   // 枠の中心は、下に札の分を残した空き領域の中央(横幅で大きさが決まって縦に余りがあっても、札が下にはみ出さない)
   const cy = (y0 + y1 - LABEL_BELOW * s) / 2;
@@ -845,14 +848,15 @@ function layoutOffice(ids, hasRoster) {
 }
 
 // ---------- オフィスの雰囲気(テーマ) ----------
-// フォルダごとに床・壁・窓・小物の色と照明、会社の看板を変え、別の会社に見せる。元から設定された既定のフォルダは 'default'(従来のまま)。
+// フォルダごとに床・壁・窓・小物の色と照明を変え、別の会社に見せる。元から設定された既定のフォルダは 'default'(従来のまま)。
+// どのテーマも明るい昼のパステル調にする(id 'night' は名簿・許可リストとの互換のため名前だけ残し、色は明るいラベンダー)。社名はオフィスの絵に重ねず、上の帯に出す
 // 色は、部屋を作った時点の元の色(userData.base)から計算する。人形・机の色は変えない
 const ROLE_BY_COLOR = { '#e8d6c3': 'floorBase', '#f7eee3': 'floor', '#efe2d3': 'floorLine', '#fbf6ef': 'wall', '#f6efe7': 'wallSide', '#e9d9c6': 'trim', '#cfe7f6': 'glass' };
 const THEMES = {
-  wood: { floorBase: '#8a5c34', floor: '#d2a674', floorLine: '#bd8f5c', wall: '#ecd3ab', trim: '#8a5c34', glass: '#ffe6bf', glassE: 0.2, grade: { h: 8, s: 1.05, l: 0.97, dl: 0 }, hemi: ['#fff1da', '#b98d62', 2.0], sun: ['#ffd9a8', 2.4] },
-  night: { floorBase: '#181b30', floor: '#2a2f52', floorLine: '#383e6c', wall: '#363b63', trim: '#14172b', glass: '#5fd8ff', glassE: 0.9, grade: { h: -25, s: 1.15, l: 0.6, dl: 0 }, hemi: ['#8f9dff', '#23264a', 0.9], sun: ['#a58bff', 1.0] },
+  wood: { floorBase: '#c99a6a', floor: '#f2dcbc', floorLine: '#e6c9a0', wall: '#fbeedb', trim: '#d9ab7a', glass: '#ffeccf', glassE: 0.25, grade: { h: 6, s: 1.0, l: 1.0, dl: 0 }, hemi: ['#fff6e6', '#e8cda8', 2.4], sun: ['#ffe8c4', 2.3] },
+  night: { floorBase: '#b8a9e0', floor: '#f1ecfb', floorLine: '#e2d9f5', wall: '#f6f1ff', trim: '#c2b2ec', glass: '#d9ecff', glassE: 0.35, grade: { h: -12, s: 1.0, l: 1.0, dl: 0 }, hemi: ['#ffffff', '#e6dcf6', 2.5], sun: ['#fff4ea', 2.2] },
   sea: { floorBase: '#c6b184', floor: '#f4e8cc', floorLine: '#e6d8b4', wall: '#d5eff4', trim: '#5fb7cc', glass: '#b4ecff', glassE: 0.35, grade: { h: 20, s: 1.0, l: 1.0, dl: 0 }, hemi: ['#f2fcff', '#a9d4de', 2.2], sun: ['#fff8e6', 2.3] },
-  washitsu: { floorBase: '#6b4a2f', floor: '#d8d19f', floorLine: '#c4bb85', wall: '#efe5cf', trim: '#5b3d26', glass: '#f4ecd2', glassE: 0.15, grade: { h: 15, s: 0.6, l: 0.97, dl: 0 }, hemi: ['#fff3dd', '#c8b58f', 2.0], sun: ['#ffeccc', 2.1] },
+  washitsu: { floorBase: '#b08a62', floor: '#d8d19f', floorLine: '#c4bb85', wall: '#efe5cf', trim: '#a07a52', glass: '#f4ecd2', glassE: 0.15, grade: { h: 15, s: 0.6, l: 1.0, dl: 0 }, hemi: ['#fff3dd', '#c8b58f', 2.0], sun: ['#ffeccc', 2.1] },
   forest: { floorBase: '#6f8f5e', floor: '#dfe9d0', floorLine: '#cddcbb', wall: '#c8dec1', trim: '#6f9a63', glass: '#d9f7d0', glassE: 0.3, grade: { h: -10, s: 1.1, l: 1.0, dl: 0 }, hemi: ['#effff0', '#a7c79a', 2.1], sun: ['#f4ffd9', 2.1] },
   sunset: { floorBase: '#b4694b', floor: '#f1d5c4', floorLine: '#e3bfa9', wall: '#f8cdb3', trim: '#c9704f', glass: '#ffd0a0', glassE: 0.55, grade: { h: -20, s: 1.1, l: 1.0, dl: 0 }, hemi: ['#ffd9c0', '#c98a74', 1.9], sun: ['#ff9d5c', 2.6] },
 };
@@ -865,22 +869,9 @@ function gradeColor(hex, g) {
 let themeId = 'default';
 const PREVIEW_THEME = new URLSearchParams(location.search).get('theme'); // ?theme=night のように付けると、そのテーマを確認用に固定する
 const rugColor = () => (THEMES[themeId] ? gradeColor('#ece6f7', THEMES[themeId].grade) : new THREE.Color('#ece6f7'));
-// 会社の看板(左の奥の壁。既定のテーマでは出さない)
-const companySign = (() => {
-  const d = el('div', 'company-sign');
-  const o = new CSS2DObject(d);
-  o.position.set(-10.2, 4.45, ROOM.z0 + 0.4);
-  o.visible = false;
-  d.style.zIndex = 57;
-  scene.add(o);
-  return { d, o };
-})();
-function applyTheme(id, company) {
+function applyTheme(id) {
   const t = THEMES[id] ?? null;
   const key = t ? id : 'default';
-  const name = typeof company === 'string' ? company : '';
-  companySign.d.textContent = name;
-  companySign.o.visible = !!t && !!name;
   if (key === themeId) return;
   themeId = key;
   document.documentElement.dataset.theme = key;
@@ -899,7 +890,8 @@ function applyTheme(id, company) {
   for (const r of rowRugs) r.material.color.copy(rugColor());
 }
 
-// ---------- 出社ラッシュ(判定は arrival.js。ここは人形・机・画面の見た目への差し込みだけ) ----------
+// ---------- 今働いている人・出社ラッシュ(判定は arrival.js。ここは人形・机・画面の見た目への差し込みだけ) ----------
+// 名簿の社員は最初から全員が自分の席に座っている。仕事を振られたら、その場で作業のしぐさに変わる(入口から歩いて現れない)
 // 画面に出す文字は、固定文言・人数・名簿の愛称(伏せ字を通す)だけ。パス・コマンド・指示文は出さない
 const FX_KEY = 'mimamori.arrivalFx';
 let fxMode = 'standard'; // 'standard'(標準) | 'calm'(控えめ: 帯・紙吹雪・カメラ移動なし)
@@ -907,9 +899,7 @@ try { if (localStorage.getItem(FX_KEY) === 'calm') fxMode = 'calm'; } catch { /*
 const fxFull = () => fxMode === 'standard' && !REDUCED_MOTION;
 const LAMP_OFF = '#8f8a9c';
 const LAMP_ON = '#ffd36b';
-const FADE_S = 0.3;
-const FLAG_MS = 1500;
-const ENTRANCE = { x: ROOM.x0 + 0.8, z: AISLE_Z }; // 入口側の床端(通路の高さ)
+const FLAG_MS = 2500;
 
 const arrCss = document.createElement('style');
 arrCss.textContent = `
@@ -931,8 +921,8 @@ arrCss.textContent = `
 .arr-confetti{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:75;}
 .arr-confetti i{position:absolute;top:-12px;width:8px;height:12px;opacity:0;animation:arr-fall 2s ease-in forwards;}
 @keyframes arr-fall{0%{transform:translateY(0) rotate(0);opacity:1}100%{transform:translateY(105vh) rotate(540deg);opacity:.9}}
-.tag.arr-absent{filter:grayscale(1);opacity:.6;}
 .arr-flag{display:none;padding:2px 9px;border-radius:10px;background:#fff6dc;border:2px solid #f2c879;color:#8a5a10;font-size:13px;font-weight:bold;white-space:nowrap;z-index:140;box-shadow:0 2px 6px rgba(80,60,20,.25);transform:translateY(-6px);}
+.arr-flag.on{display:block;}
 @media (prefers-reduced-motion: reduce){.arr-plus,.arr-band,.arr-confetti i{animation:none}.arr-confetti{display:none}}
 `;
 document.head.append(arrCss);
@@ -951,14 +941,12 @@ arrModeBtn.addEventListener('click', () => {
 arrHud.append(arrRow, arrBandBox, arrSub);
 stage.append(arrHud);
 
-// 席ごとの仕掛け: 人形ごとに材質を分けて(色ごとに共有されているため)透明度を変えられるようにし、机のランプと「出社!」の札を付ける
+// 席ごとの仕掛け: 机のランプ(働いている間だけ点く)と「作業開始!」の札を付ける
 const lampGeo = new THREE.SphereGeometry(0.11, 10, 8);
 const glowGeo = new THREE.CircleGeometry(0.6, 20);
 for (const [id, a] of avatars) {
   if (id === 'bucho' || id === 'president') continue;
-  a.fadeMats = [];
-  a.body.traverse((o) => { if (o.isMesh) { o.material = o.material.clone(); a.fadeMats.push(o.material); } });
-  Object.assign(a, { alpha: 1, absent: false, absentText: ARRIVAL_TEXT.absent, arr: null, flagUntil: 0, flagPending: false, lampOn: null });
+  Object.assign(a, { staff: true, flagUntil: 0, lampOn: null });
   const lx = 0.55;
   const lz = a.cfg.table ? 0.75 : 1.2;
   a.lampMat = new THREE.MeshBasicMaterial({ color: LAMP_OFF });
@@ -977,60 +965,21 @@ for (const [id, a] of avatars) {
   fo.position.set(0, 2.55 + (a.cfg.lift ?? 0), 0);
   a.body.add(fo);
 }
-function paintAlpha(a) {
-  const solid = a.alpha >= 1;
-  for (const m of a.fadeMats) {
-    if (m.transparent === solid) { m.transparent = !solid; m.needsUpdate = true; }
-    m.opacity = solid ? 1 : a.alpha;
-  }
-}
-// 毎フレーム: フェード・机のランプ・「出社!」の札
-function stepPresence(a, dt) {
-  const target = a.absent ? 0 : 1;
-  if (a.alpha !== target) {
-    a.alpha = target > a.alpha ? Math.min(1, a.alpha + dt / FADE_S) : Math.max(0, a.alpha - dt / FADE_S);
-    paintAlpha(a);
-  }
-  a.body.visible = a.alpha > 0.001;
-  const on = !a.absent && !a.arr && (!a.chain || a.s <= 0.01);
+// 毎フレーム: 机のランプ(席で働いている間だけ)・「作業開始!」の札
+function stepPresence(a) {
+  const st = a.status ?? 'idle';
+  const on = st !== 'idle' && st !== 'done' && (!a.chain || a.s <= 0.01);
   if (on !== a.lampOn) {
     a.lampOn = on;
     a.lampMat.color.set(on ? LAMP_ON : LAMP_OFF);
     a.lampGlow.visible = on;
-    if (on && a.flagPending) { a.flagPending = false; a.flagUntil = performance.now() + FLAG_MS; }
   }
-  a.flag.style.display = performance.now() < a.flagUntil ? 'block' : 'none';
+  a.flag.classList.toggle('on', performance.now() < a.flagUntil); // style.display は CSS2DRenderer が毎回書き換えるので、表示はクラスで切り替える
 }
-// 入口の床端から部長席の横(指示を受ける位置)へ歩く。そこから自席へ戻るのは、既存の「指示を受けに行く」動きに任せる
-function stepArrival(a, dt) {
-  const w = a.arr;
-  w.s += WALK_SPEED * dt;
-  if (w.s >= w.len) { a.arr = null; return null; }
-  let k = 1;
-  while (k < w.cum.length - 1 && w.cum[k] < w.s) k++;
-  const p0 = w.chain[k - 1];
-  const p1 = w.chain[k];
-  const f = THREE.MathUtils.clamp((w.s - w.cum[k - 1]) / Math.max(1e-6, w.cum[k] - w.cum[k - 1]), 0, 1);
-  return { x: p0.x + (p1.x - p0.x) * f, z: p0.z + (p1.z - p0.z) * f, face: Math.atan2(p1.x - p0.x, p1.z - p0.z) };
-}
-function beginArrivalWalk(id) {
-  const a = avatars.get(id);
-  if (!a?.fadeMats || !a.chain || REDUCED_MOTION || a.s > 0.01) return;
-  const now = Date.now();
-  asHold.set(id, { startedAt: now, arrivedAt: null });
-  lastAssignAt.set(id, now);
-  updateReview(false);
-  let pts;
-  if (rvSlot.has(id) && a.rvKind === 'seat' && a.rvC) {
-    const slot = RV_SLOTS[rvSlot.get(id)];
-    pts = [ENTRANCE, { x: slot.x, z: AISLE_Z }, slot];
-    a.rvStartFresh = true; // 経路に切り替わった瞬間に部長席の横にいる扱い(見た目は a.arr が入口から歩かせる)
-  } else {
-    asHold.delete(id); // 席が空いていない・部長が会議室にいる: 自席へ直接歩く
-    updateReview(false);
-    pts = [ENTRANCE, ...toAisle(id, a).reverse()];
-  }
-  a.arr = { ...chainOf(pts, BUCHO_SEAT), s: 0 };
+function startFlag(a, text) {
+  if (!a?.staff) return;
+  a.flag.textContent = text;
+  a.flagUntil = performance.now() + FLAG_MS;
 }
 
 let arrTracker = null;
@@ -1038,7 +987,9 @@ let arrTotal = -1;
 let arrServerN = 0;
 let arrSilentNext = true;
 let arrLastSnap = null;
-let arrOrder = []; // 出社した順の席(●の色と愛称)
+let arrOrder = []; // 今働いている席(●の色と愛称)
+let rushShownDay = ''; // 出社ラッシュを見せた日(同じ日に画面のセッションが変わっても二度出さない)
+const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
 let arrRes = null; // 直近の判定結果
 let camFx = null;
 let bandTimer = null;
@@ -1059,8 +1010,8 @@ window.addEventListener('resize', placeArrivalHud);
 function paintArrivalHud() {
   placeArrivalHud();
   arrModeBtn.textContent = fxMode === 'standard' ? '演出: 標準' : '演出: 控えめ';
-  arrModeBtn.title = '出社の演出を切り替えます(標準 / 控えめ)';
-  const n = arrRes?.arrivedCount ?? 0;
+  arrModeBtn.title = '出社ラッシュなどの演出を切り替えます(標準 / 控えめ)';
+  const n = arrRes?.working ?? 0;
   const total = arrRes?.total ?? 0;
   const key = `${n}/${total}/${arrOrder.join(',')}`;
   if (hudKey !== key) {
@@ -1084,8 +1035,8 @@ function paintArrivalHud() {
       arrRow.append(dots);
     }
   }
-  const closing = arrRes && arrRes.arrivalsTotal > 0 && arrRes.present === 0;
-  arrSub.replaceChildren(...(closing ? [el('span', 'arr-end', closingText(arrRes.arrivalsTotal))] : []), arrModeBtn);
+  const closing = !!arrRes?.closing;
+  arrSub.replaceChildren(...(closing ? [el('span', 'arr-end', closingText(arrRes.workedTotal))] : []), arrModeBtn);
 }
 function popPlus() {
   const p = el('span', 'arr-plus', '+1');
@@ -1111,22 +1062,11 @@ function confetti() {
   stage.append(box);
   setTimeout(() => box.remove(), 2300);
 }
-function setPresent(a, here, silent, seat) {
-  if (!a?.fadeMats) return;
-  a.absentText = arrTracker.hasArrived(seat) ? ARRIVAL_TEXT.left : ARRIVAL_TEXT.absent;
-  if (here && a.absent) {
-    a.absent = false;
-    a.alpha = silent ? 1 : 0;
-    a.flagPending = !silent;
-    paintAlpha(a);
-  } else if (!here && !a.absent) a.absent = true;
-  a.tagObj.element.classList.toggle('arr-absent', a.absent);
-}
 function resetArrivalVisuals() {
   arrOrder = []; arrRes = null; hudKey = '';
-  for (const a of avatars.values()) if (a.fadeMats) { a.arr = null; a.flagUntil = 0; a.flagPending = false; }
+  for (const a of avatars.values()) if (a.staff) a.flagUntil = 0;
 }
-// 席の状態(snap.members / snap.stats)から出社を判定し、見た目へ反映する。applySnapshot と、時間で退勤を判定する定期処理から呼ぶ
+// 席の状態(snap.members / snap.stats)から今働いている人を数え、見た目へ反映する。applySnapshot と、時間で業務終了を判定する定期処理から呼ぶ
 function arrivalSync(snap, fresh) {
   const members = (snap.members ?? []).filter((m) => m.seat !== 'bucho');
   const total = members.length;
@@ -1146,14 +1086,14 @@ function arrivalSync(snap, fresh) {
     const id = aid(m.seat);
     return { id: m.seat, state: m.status, meeting: atMeeting(id), reviewing: rvWanted.has(id), hold: asHold.has(id), arrived: served.has(m.seat) };
   });
-  const res = arrTracker.onSnapshot(seats, Date.now(), { silent });
+  // 出社ラッシュはサーバーが「その日に最初に Claude Code が動いた直後」と言っている間だけ(同じ日の2回目以降は出さない)
+  const rushDay = stats?.rush === true && rushShownDay !== todayKey();
+  const res = arrTracker.onSnapshot(seats, Date.now(), { silent, rushDay });
   arrRes = res;
-  for (const m of members) setPresent(avatars.get(aid(m.seat)), arrTracker.isPresent(m.seat), silent, m.seat);
-  if (silent) arrOrder = members.filter((m) => arrTracker.hasArrived(m.seat)).map((m) => m.seat);
-  let walked = false;
-  for (const seat of res.arrived) {
-    arrOrder.push(seat);
-    if (avatars.get(aid(seat))?.fadeMats) { beginArrivalWalk(aid(seat)); walked = true; }
+  if (res.rush) rushShownDay = todayKey();
+  arrOrder = members.filter((m) => arrTracker.isWorking(m.seat)).map((m) => m.seat);
+  for (const seat of res.started) {
+    startFlag(avatars.get(aid(seat)), res.rush ? ARRIVAL_TEXT.rushFlag : ARRIVAL_TEXT.flag);
     popPlus();
   }
   if (res.rush && fxFull()) {
@@ -1164,7 +1104,6 @@ function arrivalSync(snap, fresh) {
   }
   if (res.full && fxFull()) { showBand(ARRIVAL_TEXT.full, 'full'); confetti(); }
   paintArrivalHud();
-  if (walked) renderAvatars();
 }
 function arrivalTick() {
   if (arrLastSnap) arrivalSync(arrLastSnap, false);
@@ -1207,7 +1146,7 @@ function applySnapshot(snap, fresh) {
   if (fresh) seen.clear();
   mapSeats(snap.members ?? []);
   showRosterSeats(snap.members ?? []);
-  applyTheme(PREVIEW_THEME && THEMES[PREVIEW_THEME] ? PREVIEW_THEME : snap.theme, snap.company || (PREVIEW_THEME ? 'プレビュー株式会社' : ''));
+  applyTheme(PREVIEW_THEME && THEMES[PREVIEW_THEME] ? PREVIEW_THEME : snap.theme);
   layoutOffice((snap.members ?? []).filter((m) => m.seat !== 'bucho').map((m) => aid(m.seat)).filter((id) => avatars.has(id) && id !== 'president'), (snap.members ?? []).length > 0);
   for (const m of snap.members ?? []) {
     const prev = seen.get(m.seat);
@@ -1404,7 +1343,7 @@ function renderAvatars() {
     const nick = seatNick(m);
     const role = seatRole(m);
     a.name.textContent = countOf(m) > 1 ? `${nick} ×${countOf(m)}` : nick;
-    a.role.textContent = a.absent ? a.absentText : role; // 担当(役職名)は必ず出す。未出社・退勤の席は固定文言
+    a.role.textContent = role; // 担当(役職名)は必ず出す
     let kind = null;
     let text = '';
     let quietBranch = false;
@@ -2017,7 +1956,7 @@ function connect() {
     applySnapshot(d.snapshot, false);
     const nowMs = Date.now();
     for (const id of newcomers) {
-      if (asHold.has(id) || !avatars.get(id)?.chain) continue;
+      if (NO_ASSIGN_WALK || asHold.has(id) || !avatars.get(id)?.chain) continue;
       if (!seqHandled && kind === 'subagent_start' && nowMs - (lastAssignAt.get(id) ?? 0) < 15000) continue; // 直前の委任で歩いた席
       if (!seqHandled && kind === 'delegate' && nowMs - (lastAssignAt.get(id) ?? 0) < 4000) continue; // subagent_start が先に着いて歩いた直後
       lastAssignAt.set(id, nowMs);
@@ -2066,7 +2005,7 @@ function tickAssign() {
   for (const [id, h] of asHold) {
     const a = avatars.get(id);
     if (reviewActive()) { h.startedAt = now; continue; } // 部長が会議室にいる間は待つ(時間切れにしない)
-    if (a.rvOn && !a.arr && a.s >= a.len - 0.01 && h.arrivedAt == null) { h.arrivedAt = now; changed = true; }
+    if (a.rvOn && a.s >= a.len - 0.01 && h.arrivedAt == null) { h.arrivedAt = now; changed = true; }
     if ((h.arrivedAt != null && now - h.arrivedAt > ASSIGN_MS) || now - h.startedAt > ASSIGN_MAX_MS) { asHold.delete(id); changed = true; }
   }
   if (changed) { updateReview(false); renderAvatars(); }
@@ -2132,7 +2071,7 @@ function animate(now = 0) {
   lastNow = t;
   for (const [id, a] of avatars) {
     let walking = false;
-    if (a.fadeMats) stepPresence(a, dt);
+    if (a.staff) stepPresence(a);
     if (a.chain && id === 'bucho') {
       // レビュー中は部長も会議室へ歩く。質問・報告・指示を聞く動きが来たら、席へ戻ってから社長室へ向かう
       if (!a.mtC) a.mtC = { chain: a.chain, cum: a.cum, len: a.len, focus: a.focus, tagOut: a.tagOut };
@@ -2169,8 +2108,6 @@ function animate(now = 0) {
       const f = THREE.MathUtils.clamp((a.s - a.cum[k - 1]) / Math.max(1e-6, a.cum[k] - a.cum[k - 1]), 0, 1);
       let x = p0.x + (p1.x - p0.x) * f;
       let z = p0.z + (p1.z - p0.z) * f;
-      const ap = a.arr ? stepArrival(a, dt) : null; // 出社の入場: 入口から歩いてくる位置で上書き
-      if (ap) { x = ap.x; z = ap.z; walking = true; }
       a.body.position.x = x - a.cfg.x;
       a.body.position.z = z - a.cfg.z;
       // 名札は席の前の床から、歩き出したらキャラの足元へ移ってついていく
@@ -2187,20 +2124,20 @@ function animate(now = 0) {
       a.tagObj.element.style.zIndex = m > 0 ? 60 : a.status === 'working' ? 55 : 50; // 動いている名札は、座っている人の名札の上に出す
       a.tagObj.position.set((tx - a.cfg.x) * m + (a.cfg.tagX ?? 0) * (1 - m), 0.1, seatZ * (1 - m) + (tz - a.cfg.z) * m);
       let face = 0; // 席では正面、会議の立ち位置ではテーブルの中心を向く
-      if (ap) face = ap.face;
-      else if (walking) face = Math.atan2((p1.x - p0.x) * Math.sign(diff), (p1.z - p0.z) * Math.sign(diff));
+      if (walking) face = Math.atan2((p1.x - p0.x) * Math.sign(diff), (p1.z - p0.z) * Math.sign(diff));
       else if (a.s > 0.01) face = Math.atan2(a.focus.x - x, a.focus.z - z);
       let dr = face - a.facing;
       dr = Math.atan2(Math.sin(dr), Math.cos(dr));
       a.facing += REDUCED_MOTION ? dr : dr * 0.2;
       a.body.rotation.y = a.facing;
     }
-    const away = (a.chain && a.s > 0.01) || !!a.arr;
+    const away = a.chain && a.s > 0.01;
     const st = a.status ?? 'idle';
     const want = st === 'working' || st === 'done' || away ? 0.32 : 0;
     a.stand += (want - a.stand) * 0.08;
     let y = a.stand;
     let tilt = 0;
+    let look = 0;
     if (walking) {
       y += Math.abs(Math.sin(t * 11 + a.phase)) * 0.1;
       a.arms[0].rotation.x = 0.2 + Math.sin(t * 11 + a.phase) * 0.5;
@@ -2222,6 +2159,15 @@ function animate(now = 0) {
       tilt = Math.sin(t * 2 + a.phase) * 0.18;
       a.arms[0].rotation.x = a.arms[1].rotation.x = 0.2;
       a.head.rotation.x = 0;
+    } else if (a.staff && !away && !REDUCED_MOTION) {
+      // 待機: 席で体を軽く揺らし、ゆっくり周りを見回す。人ごとにずらした周期で、ときどき伸びをする
+      y += Math.sin(t * 1.8 + a.phase) * 0.025;
+      look = Math.sin(t * 0.6 + a.phase * 2) * 0.45;
+      tilt = Math.sin(t * 1.1 + a.phase) * 0.05;
+      const cyc = (t + a.phase * 7) % 11;
+      const up = cyc < 1.6 ? Math.sin((Math.PI * cyc) / 1.6) : 0;
+      a.arms[0].rotation.x = a.arms[1].rotation.x = 0.35 - up * 2.6;
+      a.head.rotation.x = -up * 0.2;
     } else {
       y += Math.sin(t * 1.8 + a.phase) * 0.012;
       a.arms[0].rotation.x = a.arms[1].rotation.x = 0.35;
@@ -2231,6 +2177,7 @@ function animate(now = 0) {
     a.body.position.y = y;
     if (a.ring) { a.ring.visible = st === 'working'; a.ring.position.y = 0.06 - y; a.ring.scale.setScalar(1 + Math.sin(t * 4 + a.phase) * 0.06); }
     a.head.rotation.z = tilt;
+    a.head.rotation.y = look;
     const glow = st === 'working' && !away ? 0.55 + Math.sin(t * 4 + a.phase) * 0.15 : 0;
     a.laptopBack.material.emissive.set(a.cfg.color);
     a.laptopBack.material.emissiveIntensity = glow;
@@ -2691,7 +2638,7 @@ $('#ex-pk-ok').addEventListener('click', async () => {
   } catch { $('#ex-pk-note').textContent = 'サーバーに繋がっていません'; } finally { pkBusy = false; $('#ex-pk-ok').disabled = !pkPath; }
 });
 
-// --- 自分用の表示(標準は伏せた表示。押したときだけ、この端末(ブラウザ)に本物の名前を出す。Cookie はブラウザを閉じるまで) ---
+// --- 自分用の表示(この PC で開くと最初は ON。OFF は撮影モード=標準の表示。上の帯の「撮影モード」と同じ Cookie) ---
 (() => {
   const btn = document.getElementById('view-own');
   if (!btn) return;
@@ -2699,7 +2646,7 @@ $('#ex-pk-ok').addEventListener('click', async () => {
   const own = () => document.cookie.split(';').some((c) => c.trim() === `${KEY}=own`);
   const paint = () => { const on = own(); btn.setAttribute('aria-checked', String(on)); btn.classList.toggle('on', on); btn.querySelector('b').textContent = on ? 'ON' : 'OFF'; document.body.classList.toggle('view-own', on); };
   btn.addEventListener('click', () => {
-    document.cookie = own() ? `${KEY}=; Path=/; Max-Age=0; SameSite=Strict` : `${KEY}=own; Path=/; SameSite=Strict`;
+    document.cookie = `${KEY}=${own() ? 'std' : 'own'}; Path=/; Max-Age=31536000; SameSite=Strict`;
     location.reload(); // 見せる内容はサーバーが決める。読み込み直して、表示を切り替える
   });
   paint();

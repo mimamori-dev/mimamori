@@ -2,6 +2,7 @@
 // 描くのは BuildingSummary(許可リスト済み)の項目だけ。文字は describeFloor が作り、textContent で入れる(innerHTML は使わない)。
 // 常時のアニメーションループ(rAF)は持たない。再描画は 'building' を受けたときと、画面の大きさが変わったときだけ。
 // 並び順はサーバーの順(登録順)のまま変えない。目立たせたいフロアは光・呼び鈴・吹き出しで知らせる(クリックの直前に入れ替わると、別のフロアに入ってしまうため)。
+import { floorColor } from './floor-colors.js';
 const SVG = 'http://www.w3.org/2000/svg';
 export const FOLD_THRESHOLD = 7; // このフロア数以上のとき、休みのフロアを細くたたむ(場所はそのまま)
 export const WINDOWS = 8; // 1フロアの窓の数
@@ -112,8 +113,8 @@ function stat(label, value, cls) {
   d.append(el('span', 'bb-l', label), el('b', 'bb-v', value));
   return d;
 }
-function meter(label, w) {
-  const d = el('div', 'bb-stat bb-quota');
+function meter(label, w, cls = '') {
+  const d = el('div', `bb-stat bb-quota ${cls}`.trim());
   const pct = w && Number.isFinite(w.pct) ? Math.max(0, Math.min(100, w.pct)) : 0;
   const bar = el('span', 'bb-meter');
   const fill = el('i');
@@ -122,6 +123,13 @@ function meter(label, w) {
   if (pct >= 80) d.classList.add('hot');
   d.append(el('span', 'bb-l', label), bar, el('b', 'bb-v', quotaText(w)));
   return d;
+}
+/** 最初に開いたとき、ビルを飛ばして直接入るフロア。フロアが1つだけか、今動いている(休みでない)フロアが1つだけのとき、その key。ほかは null */
+export function soleFloorKey(floors) {
+  if (!Array.isArray(floors) || !floors.length) return null;
+  if (floors.length === 1) return floors[0]?.key ?? null;
+  const busy = floors.filter((f) => f && f.status && f.status !== 'idle');
+  return busy.length === 1 ? busy[0].key ?? null : null;
 }
 /** 確認待ち・承認待ちの呼び出しがあるフロア(階とフロア名と件数だけ。許可リストの項目)。帯の「確認待ち」から飛ぶ先 */
 export function waitingFloors(summary) {
@@ -147,16 +155,28 @@ export function renderBar(root, summary) {
   const q = b.quota || {};
   const head = el('div', 'bb-co');
   head.append(el('b', 'bb-company', summary.company));
+  // 「確認待ち」は押して移る大事な項目なので、社名のすぐ後に置く(幅が足りないとき右端の数字から隠れるため、撮影モードのボタンの陰で切れない)
   root.querySelector('.bb-main')?.replaceChildren(
     head,
-    stat('トークン', fmtTokens(b.tokensTotal), 'bb-tok'),
-    stat('金額の目安', fmtMoney(b), 'bb-money'),
-    meter('5時間枠', q.fiveHour),
-    meter('週間枠', q.sevenDay),
-    stat('今 動いているフロア', activeText(b), 'bb-active'),
     waitStat(b, summary),
+    stat('トークン', fmtTokens(b.tokensTotal), 'bb-tok'),
+    stat('金額の目安(全フロア)', fmtMoney(b), 'bb-money'),
+    meter('5時間枠', q.fiveHour, 'bb-five'),
+    meter('週間枠', q.sevenDay, 'bb-week'),
+    stat('今 動いているフロア', activeText(b), 'bb-active'),
   );
+  fitBar(root.querySelector('.bb-main'));
   root.dataset.ready = '1';
+}
+// PC の帯は1行。入りきらないときは、項目の途中で切れないよう、大事でない数字から丸ごと隠す(確認待ちは最後まで残す)
+export const BAR_DROP_ORDER = ['.bb-active', '.bb-week', '.bb-money', '.bb-five', '.bb-tok', '.bb-co'];
+function fitBar(main) {
+  if (!main || document.body.classList.contains('narrow')) return;
+  for (const sel of BAR_DROP_ORDER) {
+    if (main.scrollWidth <= main.clientWidth + 1) break;
+    const n = main.querySelector(sel);
+    if (n) n.style.display = 'none';
+  }
 }
 
 // ---- 背景(夜空・月・遠くの街並み)。中身は固定の絵だけ ----
@@ -186,6 +206,41 @@ function bellSvg() {
   return s;
 }
 
+// ---- 窓の中の社員(表情のある小さなキャラ。固定の絵だけで、サーバーの文字は入れない) ----
+const SHIRTS = ['#6fb3e0', '#f08aa6', '#7cc792', '#f2b35a', '#a58be8', '#5cc6c0', '#ef8a6a', '#8fa4ef'];
+const HAIRS = ['#4a3426', '#2b2b3a', '#8a5a2b', '#c0763a', '#5a3a5a', '#3a2a20', '#b05a3a', '#2a3a5a'];
+/** 窓の吹き出し(決まった言葉だけ)。状態ごとに数秒おきに入れ替える */
+export const WINDOW_SAY = {
+  working: ['カタカタ…', 'できた!', 'ふむふむ', '調べ中…', 'いい感じ!', '確認中…'],
+  waiting: ['社長、確認を!', 'お待ちしてます'],
+  error: ['あれれ?', '直します!'],
+};
+/** その段で吹き出しを出す窓(灯っている窓の2つ目か1つ目)と言葉。休みは出さない */
+export function windowSay(f, level, nowMs = Date.now()) {
+  const lit = litWindows(f);
+  const words = WINDOW_SAY[f.status];
+  if (!lit.length || !words) return null;
+  const k = Math.floor(nowMs / 7000) + level;
+  return { win: lit[Math.min(lit.length - 1, k % 2 ? 1 : 0)], text: words[k % words.length] };
+}
+function charSvg(i) {
+  const s = sv('svg', { class: 'chr', viewBox: '4 6 32 46', preserveAspectRatio: 'xMidYMax meet', 'aria-hidden': 'true', focusable: 'false' });
+  s.style.setProperty('--shirt', SHIRTS[i % SHIRTS.length]);
+  s.style.setProperty('--hair', HAIRS[(i * 3) % HAIRS.length]);
+  s.append(
+    sv('path', { class: 'chr-body', d: 'M5 52 Q5 36 20 35 Q35 36 35 52 Z' }),
+    sv('circle', { class: 'chr-head', cx: 20, cy: 22, r: 12 }),
+    sv('path', { class: 'chr-hair', d: i % 2 ? 'M7.5 22 Q7 8 20 8.5 Q33 8 32.5 22 Q29 13 20 14.5 Q12 14 7.5 22 Z' : 'M8 20 Q9 8.5 20 8.5 Q31 8.5 32 20 Q26 16 21 12.5 Q16 17 8 20 Z' }),
+    sv('circle', { class: 'chr-eye', cx: 15.3, cy: 23, r: 1.7 }),
+    sv('circle', { class: 'chr-eye', cx: 24.7, cy: 23, r: 1.7 }),
+    sv('ellipse', { class: 'chr-cheek', cx: 12.6, cy: 27, rx: 2.2, ry: 1.3 }),
+    sv('ellipse', { class: 'chr-cheek', cx: 27.4, cy: 27, rx: 2.2, ry: 1.3 }),
+    sv('path', { class: 'chr-mouth', d: 'M17 28.2 Q20 31.4 23 28.2' }),
+    sv('rect', { class: 'chr-pc', x: 11.5, y: 42, width: 17, height: 10, rx: 1.4 }),
+  );
+  return s;
+}
+
 // ---- フロア(ビルの1段。スマホでフロアが多いときは縦リストの1行。同じ部品) ----
 function makeTile(onEnter) {
   const b = el('button', 'floor');
@@ -195,7 +250,11 @@ function makeTile(onEnter) {
   meta.append(el('span', 'fl-staff'), el('span', 'fl-state'));
   plate.append(el('span', 'fl-num'), el('span', 'fl-name'), meta);
   const wins = el('span', 'fl-wins');
-  for (let i = 0; i < WINDOWS; i++) wins.append(el('i', 'win'));
+  for (let i = 0; i < WINDOWS; i++) {
+    const w = el('i', 'win');
+    w.append(charSvg(i), el('span', 'win-say'));
+    wins.append(w);
+  }
   const bubble = el('span', 'fl-bubble');
   bubble.setAttribute('aria-hidden', 'true');
   b.append(plate, wins, bellSvg(), bubble);
@@ -203,6 +262,8 @@ function makeTile(onEnter) {
   return b;
 }
 function paintTile(b, f0, level, compact, own) {
+  const pc = floorColor(f0.color, level - 1); // 階の順で既定の色。f0.color(プリセット id)があればそちら
+  b.style.setProperty('--fb', pc.bg); b.style.setProperty('--fe', pc.edge);
   const target = Number.isInteger(f0.staff) && f0.staff >= 0 ? f0.staff : 0;
   const shown = easeStaff(b.__staff, target, Date.now());
   b.__staff = shown;
@@ -216,7 +277,13 @@ function paintTile(b, f0, level, compact, own) {
   b.querySelector('.fl-state').textContent = d.state;
   b.querySelector('.fl-bubble').textContent = d.bubble;
   b.setAttribute('aria-label', d.label);
-  b.querySelectorAll('.win').forEach((w, i) => w.classList.toggle('on', d.lit.includes(i)));
+  const say = compact ? null : windowSay(f, level);
+  b.querySelectorAll('.win').forEach((w, i) => {
+    w.classList.toggle('on', d.lit.includes(i));
+    d.say = say && say.win === i ? say.text : ''; // 決まった言葉(WINDOW_SAY)だけ
+    const sp = w.querySelector('.win-say');
+    if (sp && sp.textContent !== d.say) sp.textContent = d.say;
+  });
   // 自分用の表示(ローカルかつ own)のときだけ、サーバーが folderName を付けてくる
   let fo = b.querySelector('.fl-folder');
   if (d.folder) { if (!fo) { fo = el('span', 'fl-folder'); b.querySelector('.fl-plate').append(fo); } fo.textContent = d.folder; } else if (fo) fo.remove();

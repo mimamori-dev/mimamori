@@ -132,15 +132,17 @@ test('自分用の表示でも、ビル・日報・タイムライン・シェ�
   await setup(async (s) => {
     await feed(s);
     const b = safe((await raw(s.port, '/building', { headers: OWN })).text);
-    const strip = (o) => ({ ...o, floors: o.floors.map(({ folderName, ...f }) => f) });
+    // 自分用の表示では、名前を付けていないフロアの名前はフォルダ名(name と folderName だけに出る)
+    const strip = (o) => ({ ...o, floors: o.floors.map(({ folderName, name, ...f }) => f) });
     assert.deepEqual(scan({ building: JSON.stringify(strip(b)) }), []);
     assert.deepEqual(b.floors.map((f) => f.folderName).sort(), ['acme-corp-site', 'customer-x-payroll']);
+    assert.deepEqual(b.floors.map((f) => f.name).sort(), ['acme-corp-site', 'customer-x-payroll']);
     const own = {
       daily: (await raw(s.port, '/building/share-snapshot', { headers: OWN })).text,
       timeline: (await raw(s.port, '/building/timeline', { headers: OWN })).text,
-      'building-sse': (await readSse(s.port, '/building/events', OWN)).replace(/"folderName":"[^"]*"/g, ''),
+      'building-sse': (await readSse(s.port, '/building/events', OWN)).replace(/"(?:folderName|name)":"[^"]*"/g, ''),
     };
-    for (const f of b.floors) own[`share ${f.name}`] = (await raw(s.port, `/share-snapshot?floor=${f.key}`, { headers: OWN })).text;
+    for (const f of b.floors) own[`share ${f.key}`] = (await raw(s.port, `/share-snapshot?floor=${f.key}`, { headers: OWN })).text;
     assert.deepEqual(scan(own).filter((h) => !/customer-x|acme-corp/.test(h)), [], '日報・タイムライン・シェア画像の元データに秘密は出ない');
     assert.ok(!/customer-x-payroll|acme-corp-site/.test(own.daily + own.timeline), '日報・タイムラプスにフォルダ名は出ない');
   });
