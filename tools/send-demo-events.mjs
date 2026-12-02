@@ -3,7 +3,14 @@
 //   --keep  最後の「社長に報告」(stop)を送らず、作業中の様子を残す
 //   --scenario rush  台本 demo/scenario-rush.json(出社ラッシュ)を1周送る(既定の動きは変わらない)
 //   OFFICE_PORT / DEMO_INTERVAL_MS(既定 1000)で送り先と間隔を変えられる
+//   OFFICE_DEMO_CWD  イベントに付ける架空の作業フォルダ(絶対パス)。本番の起動(strict)は cwd が無いイベントを 400 で捨てるため必ず付ける。
+//                    既定はドライブ直下の架空のフォルダ(実在のパス・ユーザー名は使わない。フォルダは作らない)。送り先に1フロア増える
+import os from 'node:os';
+import path from 'node:path';
+
 const port = process.env.OFFICE_PORT ?? 4317;
+const demoCwd = process.env.OFFICE_DEMO_CWD && path.isAbsolute(process.env.OFFICE_DEMO_CWD) ? process.env.OFFICE_DEMO_CWD : path.join(path.parse(os.tmpdir()).root, 'mimamori-demo-office');
+let rejected = 0;
 const url = `http://127.0.0.1:${port}/event`;
 const gap = Number(process.env.DEMO_INTERVAL_MS ?? 1000);
 const keep = process.argv.includes('--keep');
@@ -17,11 +24,12 @@ if (scenarioName) {
   await replay(loadScenario(file), {
     speed,
     send: async (ev) => {
-      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(ev) });
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: demoCwd, ...ev }) });
+      if (!res.ok) rejected++;
       console.log(ev.kind.padEnd(14), res.status, ev.title ?? ev.text);
     },
   });
-  process.exit(0);
+  process.exit(rejected ? 1 : 0);
 }
 
 const sub = (agentId, agentType) => ({ agentId, agentType });
@@ -87,8 +95,10 @@ const steps = [
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 for (const [i, step] of steps.entries()) {
-  const ev = { ts: Date.now(), agentId: null, agentType: null, transcriptPath: null, agentTranscriptPath: null, ...step };
+  const ev = { ts: Date.now(), cwd: demoCwd, agentId: null, agentType: null, transcriptPath: null, agentTranscriptPath: null, ...step };
   const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(ev) });
+  if (!res.ok) rejected++;
   console.log(`${String(i + 1).padStart(2)}/${steps.length} ${ev.kind.padEnd(14)} ${res.status} ${ev.title ?? ev.text}`);
   if (i < steps.length - 1) await sleep(gap);
 }
+if (rejected) { console.error(`${rejected} 件が受け付けられませんでした(送り先のサーバーを確認してください)`); process.exit(1); }

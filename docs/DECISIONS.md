@@ -86,3 +86,4 @@
 - 外部からのプルリクエストは当面受け付けず、不具合・要望は Issues だけにする: 少人数で見きれないため
 - 利用状況の収集(テレメトリ・解析・外部送信)はコードに無いことを確かめ、README に明記した: 手元から出さない方針を利用者に伝えるため
 - projects/apps/(「アプリ作成」・部長1人)は残す: 一般的な語だけで個人の特定につながらず、README の見本として書かれ、テスト(projects・auto-close)が前提にしているため
+- 起動テスト(ci-smoke)・send-demo-events は、本番と同じ strict(cwd 等が無いイベントは 400)に合わせて架空の cwd を付ける: サーバーの決まりは緩めず、テスト側を本番の使い方に合わせるため。strict で ci-smoke を流す tests/strict-smoke.test.mjs を npm test に入れた
