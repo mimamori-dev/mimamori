@@ -329,3 +329,47 @@ test('デモ: /projects は隠したサンプルを返さず、/building のフ�
     assert.equal(pr.length, b.floors.length);
   }, { demo: true });
 });
+
+// 窓の明かりの動画用: デモのときだけ、架空の1日分(朝に点き、昼過ぎが最大、夜に消える)を足す
+test('デモ: /building/timeline は架空の1日で光り、朝・昼・夜で強さが変わる。毎回同じ', async () => {
+  await withServer(async (s) => {
+    const tl = (await get(s, '/building/timeline')).json;
+    assert.deepEqual(checkTimeline(tl), []);
+    assert.equal(tl.floors.length, 3);
+    for (const f of tl.floors) {
+      assert.ok(f.slots.filter((v) => v > 0).length >= 40, `${f.key}: 144枠のうち光る枠が十分ある`);
+      assert.ok(f.slots.slice(0, 44).every((v) => v === 0), `${f.key}: 朝8時前は消えている`);
+      assert.ok(f.slots.slice(136).every((v) => v === 0), `${f.key}: 深夜は消えている`);
+    }
+    const lit = (f, a, b) => f.slots.slice(a, b).filter((v) => v > 0).length;
+    const sum = (f, a, b) => f.slots.slice(a, b).reduce((x, y) => x + y, 0);
+    for (const f of tl.floors) {
+      assert.ok(lit(f, 48, 60) > 0, `${f.key}: 8時台〜に点き始める`);
+      assert.ok(sum(f, 78, 96) > sum(f, 48, 66) && sum(f, 78, 96) > sum(f, 114, 132), `${f.key}: 昼過ぎがいちばん明るい`);
+    }
+    assert.ok(tl.floors.some((f) => f.slots.includes(3)), '昼過ぎに確認待ち(3)が少し入る');
+    assert.notDeepEqual(tl.floors[0].slots, tl.floors[1].slots, 'フロアごとにずらす');
+    assert.deepEqual((await get(s, '/building/timeline')).json.floors, tl.floors, '毎回同じ');
+  }, { demo: true });
+});
+
+test('デモ: 実際の(デモの)イベントで埋まった枠は、架空の値より優先する', async () => {
+  const clock = new Date(2026, 11, 1, 3, 5).getTime(); // 3:05(スロット18)。架空の1日は 8 時前は 0
+  await withServer(async (s) => {
+    s.demoIngest('demo-1', { ts: clock, kind: 'tool', toolName: 'Edit' });
+    await sleep(60);
+    const tl = (await get(s, '/building/timeline')).json;
+    assert.equal(tl.floors.find((f) => f.key === 'demo-1').slots[18], 1);
+  }, { demo: true, now: () => clock });
+});
+
+test('ふつうの起動: 架空の1日は入らない(何も動いていなければ全部 0)', async () => {
+  await withServer(async (s) => {
+    const tl = (await get(s, '/building/timeline')).json;
+    assert.ok(tl.floors.every((f) => f.slots.every((v) => v === 0)));
+  });
+  const { demoDaySlots, createDailyTracker } = await import('../lib/building.mjs');
+  const t = createDailyTracker();
+  assert.ok(t.timeline([{ id: 'a', key: 'fl-a', name: 'a' }]).floors[0].slots.every((v) => v === 0));
+  assert.ok(demoDaySlots(0).some((v) => v > 0), '部品そのものは値を作れるが、demoFill なしでは使われない');
+});

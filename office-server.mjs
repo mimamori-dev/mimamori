@@ -693,7 +693,7 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
       const b = internalBuilding(entries);
       if (p === '/building') allowed(res, 200, publicBuilding(b, { own: isOwn(res) }));
       else if (p === '/building/share-snapshot') allowed(res, 200, publicDaily(tracker.daily(entries), { company: b.company, staffTotal: b.staffTotal, tokensTotal: b.tokensTotal }));
-      else if (p === '/building/timeline') allowed(res, 200, publicTimeline(tracker.timeline(entries)));
+      else if (p === '/building/timeline') allowed(res, 200, publicTimeline(tracker.timeline(entries, { demoFill: demo })));
       else {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
         sendBuilding(res, publicBuilding(b, { own: isOwn(res) }));
