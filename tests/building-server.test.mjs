@@ -231,14 +231,14 @@ test('設定: フロア名・社名は画面の Cookie と同一オリジンが�
     assert.equal(ok.status, 200);
     assert.equal((await ok.json()).name, '企画部');
     assert.equal((await post('/building-settings', { company: 'ひまわり商店' }, same)).status, 200);
-    const sum = (await get(s, '/building')).json;
+    const sum = (await get(s, '/building', OWN)).json;
     assert.equal(sum.company, 'ひまわり商店');
     assert.equal(sum.floors.find((f) => f.key === fa).name, '企画部');
     assert.notEqual(sum.floors.find((f) => f.key === fb).name, '企画部', '他のフロアは変わらない');
     const f = await sse(s, `/events?floor=${fa}`);
     await sleep(60);
-    assert.equal(f.events[0].data.title, '企画部');
-    assert.equal(f.events[0].data.company, 'ひまわり商店');
+    assert.match(f.events[0].data.title, /^第\d+開発部$/, '撮影モードのフロア名は架空');
+    assert.equal(f.events[0].data.company, 'ミマモリ・サンプル商事', '撮影モードの社名は架空');
     f.close();
     const files = fs.readdirSync(path.join(dataDir, 'floors'));
     assert.equal(files.length, 2, 'フロアごとに別のファイル(1つの project.json を共有しない)');

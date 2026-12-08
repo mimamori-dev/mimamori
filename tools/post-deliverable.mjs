@@ -1,6 +1,7 @@
 // 成果物を Mimamoriの「成果物ボード」に登録する(社長が画面から開いて確認する)。127.0.0.1 のみに接続。
 // 標準入力に JSON { title, path, kind?, note?, sns?, postText? }。sns:true(または category:"sns")で「SNS用」(社長が自分で投稿するもの)。postText は投稿文の下書き(300字まで)。path はプロジェクトのルート配下のファイル(絶対・相対どちらでも)。
 // 登録できなければ終了コード1で、理由を標準エラーに出す(パスは出さない)。成功すると標準出力に [成果物 id=…] を1行。
+// 複数フロアのオフィスでは登録先のフロアIDを指定できる。優先順: 入力JSONの floor > 入力JSONの project > 環境変数 OFFICE_FLOOR > 環境変数 OFFICE_PROJECT。指定なしは既定のフロア。IDは英数字・ハイフン・下線の64字まで。おかしな値は登録せず終了コード2(値は出さない)。
 // 題・一言に金額・個人情報を入れない。外部へのアップロードはしない。
 import http from 'node:http';
 import path from 'node:path';
@@ -18,8 +19,15 @@ if (!input || typeof input !== 'object' || Array.isArray(input)) { process.stder
 const p = typeof input.path === 'string' && input.path ? path.resolve(input.path) : input.path;
 const body = Buffer.from(JSON.stringify({ title: input.title, path: p, kind: input.kind, note: input.note, sns: input.sns, category: input.category, postText: input.postText }), 'utf8');
 
+// フロアID。サーバーは ?floor= を ?project= より先に見る
+const floorOf = (v) => (v == null ? '' : typeof v === 'string' ? v : '?'); // 文字列以外はおかしな値として扱う
+const floorRaw = [floorOf(input.floor), floorOf(input.project), floorOf(process.env.OFFICE_FLOOR), floorOf(process.env.OFFICE_PROJECT)].find((v) => v !== '') ?? '';
+const floorOk = /^[A-Za-z0-9_-]{1,64}$/.test(floorRaw);
+if (floorRaw && !floorOk) { process.stderr.write('フロアの指定が正しくないため、登録しませんでした\n'); process.exit(2); } // 既定のフロアへ黙って入れると取り違えに気づけない
+const query = floorOk ? `?floor=${encodeURIComponent(floorRaw)}` : '';
+
 const r = await new Promise((resolve) => {
-  const req = http.request({ host: '127.0.0.1', port, path: '/deliverable', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': body.length }, timeout: 5000 }, (res) => {
+  const req = http.request({ host: '127.0.0.1', port, path: `/deliverable${query}`, method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': body.length }, timeout: 5000 }, (res) => {
     const out = [];
     res.on('data', (c) => out.push(c));
     res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(out).toString('utf8') }));

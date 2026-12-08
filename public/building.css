@@ -371,7 +371,7 @@ body.view-floor .rc-demo { top: var(--bar-h); }
 .bb-more { display: none; }
 @media (max-width: 760px) {
   body.view-floor .bb-more { display: inline-block; order: 2; margin-left: auto; }
-  body.view-floor .bb-floor:not([hidden]) { order: 1; flex: 1 1 0; min-width: 0; padding: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; font-size: 13px; } /* フロア名は省略せず、長ければ折り返して最後まで出す */
+  body.view-floor .bb-floor:not([hidden]) { order: 1; flex: 1 1 0; min-width: 5.5em; padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; font-size: 13px; } /* フロア名は1行に収め、入りきらない分は「…」で省く。min-width は、横幅が足りない帯では(折り返しで)ボタンを次の行へ回し、名前が1〜2文字の細い縦書きにならないための最小の幅 */
   /* 撮影モードのボタンだけは閉じていても帯に出す(フロアの中からも切り替えられるように) */
   body.view-floor:not(.bar-open) .bb-tools { display: flex; order: 2; margin-left: 0; }
   body.view-floor:not(.bar-open) .bb-tools > :not(.shoot-btn) { display: none; }

@@ -2060,7 +2060,53 @@ function clampTags() {
     if (dx) e.style.marginLeft = `${cur + dx}px`;
   }
 }
+// 頭の上の名札が、ほかの人の吹き出しや上の帯に重なるかを 0.3 秒に1回だけ予測して、重なる人は床に置く(a.tagBlock)。
+// 予測は頭の上の位置を画面へ投影して出すので、床にいる間も同じ式で判定でき、ちらつかない(戻すのは余白 12px ぶん空いてから)
+const _tv = new THREE.Vector3();
+let tagChkAt = -1e9;
+function checkTagOverhead(nowMs) {
+  if (nowMs - tagChkAt < 300) return;
+  tagChkAt = nowMs;
+  const sr = stage.getBoundingClientRect();
+  if (!sr.width) return;
+  const walls = []; // 画面の上に重なる帯・欄(名札が隠れる場所)
+  for (const id of ['building-bar', 'board', 'decision', 'waitbar', 'leftcol', 'feed', 'inbox', 'approval']) {
+    const w = document.getElementById(id);
+    if (!w) continue;
+    const r = w.getBoundingClientRect();
+    if (r.width && r.height) walls.push(r);
+  }
+  const bubbles = [];
+  for (const [, o] of avatars) {
+    const b = o.bubbleWrap.firstElementChild;
+    if (!b || o.bubbleWrap.style.display === 'none') continue;
+    const r = b.getBoundingClientRect();
+    if (r.width) bubbles.push({ o, r });
+  }
+  const mt = mobileMq.matches ? -20 : -28; // style.css の .tag.is-working.overhead の margin-top
+  for (const [, a] of avatars) {
+    if (!a.tagWant) { a.tagBlock = false; continue; }
+    const e = a.tagObj.element;
+    const w = e.offsetWidth;
+    const h = e.offsetHeight;
+    if (!w) continue;
+    a.root.localToWorld(_tv.set(0, TAG_UP_Y + a.stand, 0));
+    _tv.project(camera);
+    const cx = sr.left + (_tv.x * 0.5 + 0.5) * sr.width;
+    const cy = sr.top + (-_tv.y * 0.5 + 0.5) * sr.height + mt;
+    const pad = a.tagBlock ? 12 : 0;
+    const L = cx - w / 2 - pad, R = cx + w / 2 + pad, T = cy - h / 2 - pad, B = cy + h / 2 + pad;
+    let hit = T < sr.top;
+    for (const r of walls) if (!hit && L < r.right && R > r.left && T < r.bottom && B > r.top) hit = true;
+    for (const { o, r } of bubbles) {
+      if (o === a || hit) continue;
+      if (L < r.right && R > r.left && T < r.bottom && B > r.top) hit = true;
+    }
+    a.tagBlock = hit;
+  }
+}
 let lastNow = 0;
+const TAG_UP_Y = 2.3; // 頭のてっぺん(約2.24)の少し上。立ち上がりぶん(a.stand)は別に足す
 let rafId = 0;
 function animate(now = 0) {
   rafId = 0;
@@ -2133,6 +2179,16 @@ function animate(now = 0) {
     }
     const away = a.chain && a.s > 0.01;
     const st = a.status ?? 'idle';
+    // 作業中の名札は本人の頭の上に出す(机の前の床だと、前の席の人が作業しているように見えるため)。
+    // 頭の上に吹き出しが出る人(部長・レビュー役など)と、歩いている間は、今までどおり床に置く
+    a.tagWant = st === 'working' && id !== 'bucho' && id !== 'president' && !away && !a.shown.kind;
+    const up = a.tagWant && !a.tagBlock; // 他人の吹き出し・上の帯と重なる人(a.tagBlock)も床に置く
+    if (up !== !!a.tagUp) {
+      a.tagUp = up;
+      a.tagObj.element.classList.toggle('overhead', up);
+      if (!up) a.tagObj.position.set(a.cfg.tagX ?? 0, 0.1, a.cfg.tagZ ?? (a.cfg.table ? 2.95 : 1.85));
+    }
+    if (up) a.tagObj.position.set(0, TAG_UP_Y + a.stand, 0);
     const want = st === 'working' || st === 'done' || away ? 0.32 : 0;
     a.stand += (want - a.stand) * 0.08;
     let y = a.stand;
@@ -2201,6 +2257,7 @@ function animate(now = 0) {
   renderer.render(scene, camera);
   labels.render(scene, camera);
   clampTags();
+  checkTagOverhead(now);
   rafId = requestAnimationFrame(animate);
 }
 const kick = () => { if (!rafId && !S.disposed && !lite && !document.hidden) rafId = requestAnimationFrame(animate); };

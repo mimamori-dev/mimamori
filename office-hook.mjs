@@ -1,8 +1,12 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 
 // hook は作業を止めてはいけないので、何が起きても例外・出力・非0終了を出さない
-const port = Number(process.env.OFFICE_PORT ?? 4317);
+const pkgDir = path.dirname(fileURLToPath(import.meta.url));
+// lib が壊れていても hook は止めない(読めなければ従来どおり OFFICE_PORT か 4317)
+const info = await import('./lib/install-info.mjs').catch(() => null);
+const port = info ? info.resolvePort({ pkgDir }) : Number(process.env.OFFICE_PORT ?? 4317);
 const base = `http://127.0.0.1:${port}`;
 // import.meta.url 基準にする(cwd や日本語を含むパスに依存しない)
 const serverPath = fileURLToPath(new URL('./office-server.mjs', import.meta.url));
@@ -23,8 +27,8 @@ async function health(timeoutMs) {
   } catch { return null; }
 }
 
-function detach(cmd, args) {
-  const p = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true });
+function detach(cmd, args, env) {
+  const p = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true, ...(env ? { env } : {}) });
   p.on('error', () => {});
   p.unref();
 }
@@ -32,7 +36,7 @@ function detach(cmd, args) {
 async function ensureServerAndBrowser() {
   let h = await health(300);
   if (!h) {
-    detach(process.execPath, [serverPath]);
+    detach(process.execPath, [serverPath], info?.serverEnv({ pkgDir, port }));
     for (let i = 0; i < 20 && !h; i++) {
       await sleep(100);
       h = await health(300);

@@ -1,6 +1,6 @@
 {
   "name": "mimamori",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Claude Code の作業をブラウザ上の3Dオフィスで見守るローカル専用ツール(非公式)",
   "license": "MIT",
   "author": "Mimamori contributors",

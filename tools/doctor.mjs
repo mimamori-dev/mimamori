@@ -35,7 +35,7 @@ export async function runDoctor({ projectDir = process.cwd(), env = process.env,
   add('OS', process.platform === 'win32' ? true : null, `${process.platform} ${os.release()}(Windows で動作確認。macOS・Linux は CI で起動とテストを確認、実機の操作は未確認)`);
 
   const hasModules = fs.existsSync(path.join(officeDir, 'node_modules', 'three'));
-  add('node_modules', hasModules, hasModules ? 'three あり' : '無いか不完全です。`npm ci` を実行してください');
+  add('node_modules', hasModules, hasModules ? 'three あり' : '無いか不完全です。git clone の場合は `npm ci` を実行してください');
 
   const port = Number(env.OFFICE_PORT ?? 4317);
   const free = await portFree(port);
@@ -56,7 +56,7 @@ export async function runDoctor({ projectDir = process.cwd(), env = process.env,
       const ev = s ? installedEvents(s, cmd) : [];
       if (ev.length) found.push(`${label}(${ev.length}/${EVENTS.length}件): ${f}`);
     }
-    add('hook', found.length > 0, found.length ? found.join(' / ') : '未導入です。`node tools/install-hooks.mjs --user`(全プロジェクト)または `--project <フォルダ>`(そのフォルダだけ)で導入できます');
+    add('hook', found.length > 0, found.length ? found.join(' / ') : '未導入です。`mimamori hooks --user`(全プロジェクト)または `mimamori hooks --project <フォルダ>`(そのフォルダだけ)で導入できます(git clone の場合は `node tools/install-hooks.mjs ...`)');
   }
 
   const lines = ['## Mimamori doctor', '', '| 項目 | 状態 | 詳細 |', '| --- | --- | --- |'];

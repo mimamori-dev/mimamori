@@ -186,7 +186,8 @@ test('宿題(5)(6): 社名の初期値は架空で、フロア名・社名の入
     const same = { ...J, Cookie: cookie, Origin: base, 'Sec-Fetch-Site': 'same-origin' };
     const ok = await fetch(`${base}/floor-settings?floor=${b.floors[0].key}`, { method: 'POST', headers: same, body: JSON.stringify({ name: '企画チーム' }) });
     assert.equal(ok.status, 200);
-    assert.equal(safe((await raw(s.port, '/building')).text).floors.find((f) => f.key === b.floors[0].key).name, '企画チーム');
+    assert.match(safe((await raw(s.port, '/building')).text).floors.find((f) => f.key === b.floors[0].key).name, /^第\d+開発部$/, '撮影モード(Cookie なし)は架空の名前');
+    assert.equal(safe((await raw(s.port, '/building', { headers: { Cookie: 'mimamori_view=own' } })).text).floors.find((f) => f.key === b.floors[0].key).name, '企画チーム');
     const ng = await fetch(`${base}/floor-settings?floor=${b.floors[0].key}`, { method: 'POST', headers: same, body: JSON.stringify({ name: 'customer-x' }) });
     assert.equal(ng.status, 400);
   });

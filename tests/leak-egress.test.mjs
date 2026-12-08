@@ -23,6 +23,9 @@ const GIT = 'https://github.com/taro/secret-proj.git';
 const ALWAYS = [/TOPSECRET/, /taro/, /hanako/, /1,234,567/, /ghp_/, /u:p@/, /def secret/, /key_loader/, /secret_/, /def/];
 if (osUser.length >= 3) ALWAYS.push(new RegExp(osUser.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
 // 標準の表示では、さらに ~ の下の名前・リポジトリ名・金額の数字も出てはいけない
+// SNS の投稿文(postText)は、自分用の表示と保存では元の文のまま出す仕様(秘密の値だけ伏せる)。自分用・保存の走査からは、その postText だけを外す(標準の表示では外さない)
+const withoutPost = (v) => JSON.parse(JSON.stringify(v), function (k, x) { return k === 'postText' && this.sns === true ? '' : x; }); // sns:true の成果物の postText だけ
+const POST_SECRETS = [/ghp_/, /u:p@/, /TOPSECRET/, /LEAKKEY/]; // 投稿文に入れた架空の秘密の値。自分用・保存の postText にも出てはいけない
 const STANDARD = [...ALWAYS, /secret-proj/, /~\/(?!…)/, /\/work\b/]; // ~/ の後ろは … だけ(フォルダ名・ファイル名を出さない)
 const scan = (label, v, list) => {
   const text = typeof v === 'string' ? v : JSON.stringify(v);
@@ -57,7 +60,7 @@ test('出口の走査: 標準の表示・自分用の表示の両方で、API・
       ev('waiting', { text: '確認待ち', message: `Claude needs your permission to use Bash ${CODE} C:\\Users\\hanako\\work` }),
     ];
     for (const e of events) assert.ok([200, 202, 204].includes((await post(s, '/event', e)).status));
-    assert.equal((await post(s, '/deliverable', { title: 'C:\\Users\\taro\\secret-proj\\main.py', path: path.join(root, '成果物', 'r.txt'), sns: true, postText: `ghp_FAKE ${GIT}`, note: '\\\\wsl$\\Ubuntu\\home\\hanako\\work' })).status, 201);
+    assert.equal((await post(s, '/deliverable', { title: 'C:\\Users\\taro\\secret-proj\\main.py', path: path.join(root, '成果物', 'r.txt'), sns: true, postText: `ghp_FAKE ${GIT} https://u:p@example.com/x token=TOPSECRET?x api_key=LEAKKEY99`, note: '\\\\wsl$\\Ubuntu\\home\\hanako\\work' })).status, 201);
     assert.equal((await post(s, '/estimate', { title: '~/secret-proj/main.py', note: GIT, tokens: 10 })).status, 201);
     // 承認カード: 金額・確認の言葉・URL・コマンド全文
     await post(s, '/approval', { command: `rm -rf ~/secret && git push ${GIT} main # 1,234,567円 送金`, targets: ['~/secret-proj'] });
@@ -69,7 +72,9 @@ test('出口の走査: 標準の表示・自分用の表示の両方で、API・
       try {
         const snap = await sse.snapshot();
         const { approvals: _a, ...rest } = snap;
-        scan(`SSE snapshot(${name})`, rest, list);
+        scan(`SSE snapshot(${name})`, name === '自分用' ? withoutPost(rest) : rest, list);
+        const pt = snap.deliverables.find((d) => d.sns)?.postText ?? '';
+        if (name === '自分用') { assert.ok(pt.includes(GIT), '自分用の postText は元の URL が出る(仕様)'); scan('自分用の postText の秘密の値', pt, POST_SECRETS); } else assert.ok(!pt.includes('github.com'), '標準の表示の postText に URL は出ない');
         assert.ok(!/git push/.test(JSON.stringify(rest)), `${name}: 発言・活動ログにコマンド全文が出ない`);
         assert.ok(Array.isArray(snap.approvals) && snap.approvals.length >= 1, '承認カードが載る');
         assert.ok(snap.talk?.length >= 1, '部長の発言が取り込まれている(走査の対象にある)');
@@ -83,7 +88,7 @@ test('出口の走査: 標準の表示・自分用の表示の両方で、API・
     for (const [name, sse, list] of [['標準', sseStd, STANDARD], ['自分用', sseOwn, ALWAYS]]) {
       const seen = [];
       for (let i = 0; i < 6; i++) { try { seen.push(await Promise.race([sse.office(() => true), sleep(250).then(() => null)])); } catch { /* 無ければ読み飛ばし */ } }
-      scan(`SSE 通知(${name})`, seen.filter(Boolean), list);
+      scan(`SSE 通知(${name})`, name === '自分用' ? withoutPost(seen.filter(Boolean)) : seen.filter(Boolean), list);
     }
 
     // API の応答(標準・自分用)
@@ -102,7 +107,7 @@ test('出口の走査: 標準の表示・自分用の表示の両方で、API・
 
     // 書き出したファイル(どちらの表示でも常に伏せ字。sns-queue.json の path だけは再び開くための本物の値)
     const sns = JSON.parse(fs.readFileSync(snsFile, 'utf8'));
-    for (const list of Object.values(sns.projects)) for (const d of list) { const { path: _p, ...rest } = d; scan('sns-queue.json', rest, STANDARD); }
+    for (const list of Object.values(sns.projects)) for (const d of list) { const { path: _p, postText: _t, ...rest } = d; rest.postText = d.postText; scan('sns-queue.json', { ...rest, postText: '' }, STANDARD); assert.ok(rest.postText.includes(GIT), '保存の postText は元の URL を残す(仕様)'); scan('sns-queue.json(postText の秘密の値)', rest.postText, POST_SECRETS); }
     scan('estimates.jsonl', fs.readFileSync(estFile, 'utf8'), STANDARD);
     if (fs.existsSync(apLog)) scan('approvals.jsonl', fs.readFileSync(apLog, 'utf8'), ALWAYS);
   } finally { sseStd.close(); sseOwn.close(); await s.close(); }

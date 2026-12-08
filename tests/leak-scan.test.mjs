@@ -116,7 +116,7 @@ test('漏えい走査: 画面・API・書き出しファイル・シェア画像
 
     // 書き出したファイル(sns-queue.json は再び開くための path だけ対象外: 本人のPC内の data/ にだけ置く)
     const sns = JSON.parse(fs.readFileSync(snsFile, 'utf8'));
-    for (const list of Object.values(sns.projects)) for (const d of list) { const { path: _p, ...rest } = d; scan('sns-queue.json', rest); }
+    for (const list of Object.values(sns.projects)) for (const d of list) { const { path: _p, postText, ...rest } = d; scan('sns-queue.json', rest); assert.ok(postText.includes(LEAKY_PATHS[3]) && postText.includes(LEAKY_WORDS[6]), '保存の postText は元の文のまま(仕様)'); assert.ok(!/LEAKTOKEN|sk-/.test(postText), '保存の postText の秘密の値は伏せ字'); }
     scan('estimates.jsonl', fs.readFileSync(estFile, 'utf8'));
     if (fs.existsSync(apLog)) scan('approvals.jsonl', fs.readFileSync(apLog, 'utf8'));
 

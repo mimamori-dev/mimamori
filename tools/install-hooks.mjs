@@ -1,11 +1,12 @@
 // office-hook.mjs を呼ぶ hook を .claude/settings.json に足す・取り除く。
-// 使い方: node tools/install-hooks.mjs [--project <dir> | --user] [--dry-run] [--yes] [--uninstall]
+// 使い方: mimamori hooks(npm i -g mimamori のあと)/ node tools/install-hooks.mjs [--project <dir> | --user] [--dry-run] [--yes] [--uninstall]
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { redactPaths } from '../lib/redact.mjs'; // 画面録画・スクリーンショットにユーザー名入りのパスを出さない
+import { isNpxCache } from '../lib/install-info.mjs'; // npx の一時置き場を指す hook は切れるので、導入前に断る
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const HOOK_SCRIPT = path.resolve(here, '..', 'office-hook.mjs');
@@ -106,7 +107,26 @@ const confirm = (q) => new Promise((resolve) => {
   rl.on('close', () => { if (!answered) resolve(false); });
 });
 
-export async function main(argv) {
+export const NPX_REFUSAL = [
+  'npx の一時置き場から hook は入れられません。hook には本体の場所が書かれるため、npx のキャッシュが消える・版が変わると切れて、黙って動かなくなります。',
+  '次の2行で入れてください(npx で試すだけなら `npx mimamori --demo` はそのまま使えます)。',
+  '  npm i -g mimamori',
+  '  mimamori hooks --user',
+].join('\n');
+
+export const HOOKS_HELP = `使い方: mimamori hooks [--user | --project <フォルダ>] [--dry-run] [--yes] [--uninstall]
+(git clone したフォルダでは mimamori hooks の代わりに node tools/install-hooks.mjs)
+  --user            全プロジェクト共通の設定(~/.claude/settings.json)に入れる。ふだんはこちらをお勧めします
+  --project <dir>   そのフォルダの .claude/settings.json に入れる(絶対パスが入るので、git に入れて公開しないでください)
+  --dry-run         追加する内容を表示するだけで、何も書かない
+  --yes, -y         書き込み前の確認(y/N)を省く
+  --uninstall       このツールが足した分だけ取り除く
+  --help, -h        この説明
+書き込み前に内容を表示して確認し、既存の設定は日時つきのバックアップ(settings.json.bak-日時)を残します。`;
+
+export async function main(argv, pkgRoot = path.resolve(here, '..')) {
+  if (argv.includes('--help') || argv.includes('-h')) { console.log(HOOKS_HELP); return 0; } // npx の置き場でも説明は読めるように、断る処理より先
+  if (isNpxCache(pkgRoot)) { console.error(NPX_REFUSAL); return 1; }
   let o;
   try { o = parseArgs(argv); } catch (e) { console.error(e.message); return 1; }
   const file = settingsPath(o);
@@ -128,7 +148,7 @@ export async function main(argv) {
   console.log(`対象: ${redactPaths(file)}${existed ? '' : '(まだ無いので新規作成)'}`);
   console.log(`hook: ${redactPaths(command)}`);
   if (!changed.length) { console.log(o.uninstall ? '取り除くものはありません(未導入)。' : 'すでに導入済みです。変更なし。'); return 0; }
-  console.log(`${o.uninstall ? '取り除く' : '追加する'}イベント:`);
+  console.log(`${o.uninstall ? '取り除く' : '追加する'}イベント(上の設定ファイルの hooks の中。既存の項目はそのまま):`);
   for (const ev of changed) console.log(`  ${o.uninstall ? '-' : '+'} ${ev}`);
   if (o.dryRun) { console.log('--dry-run のため書き込みません。'); return 0; }
   if (!o.yes && !(await confirm(`${o.uninstall ? '取り除き' : '書き込み'}ますか? (y/N) `))) { console.log('中止しました。'); return 0; }

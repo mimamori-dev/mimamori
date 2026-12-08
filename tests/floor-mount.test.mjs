@@ -55,6 +55,12 @@ test('panels・approve・speech は自前で /events を張らず、フロアの
   for (const n of ['panels.js', 'approve.js', 'speech.js']) assert.ok(pub(n).includes("'mimamori:snapshot'"), n);
 });
 
+test('mobile.js: 入力欄の ResizeObserver はフロアを出るとき disconnect し、--ib-lift を外す', () => {
+  const js = pub('mobile.js');
+  assert.ok(/ro\.disconnect\(\)/.test(js) && js.includes("removeProperty('--ib-lift')"));
+  assert.ok(/scope\.onDispose\(/.test(js));
+});
+
 test('floor.js: mountFloor / unmountFloor・戻るボタン・Esc・フロア用の接続', () => {
   const js = pub('floor.js');
   assert.ok(/export function mountFloor\(/.test(js) && /export function unmountFloor\(/.test(js));

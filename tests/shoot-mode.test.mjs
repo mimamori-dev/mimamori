@@ -128,7 +128,7 @@ test('遠隔(スマホ)は own の Cookie・PC の Origin を付けても標準�
   }, { remoteAllowed: true });
 });
 
-test('付けた名前は、自分用の表示・撮影モード・シェア画像・遠隔のすべてで優先される。フォルダ名そのものは付けられない', { timeout: 60_000 }, async () => {
+test('付けた名前は、自分用の表示・自分用のシェア画像・遠隔では出て、撮影モードでは架空の名前になる。フォルダ名そのものは付けられない', { timeout: 60_000 }, async () => {
   await setup(async (s) => {
     const keys = await keysOf(s);
     const base = `http://127.0.0.1:${s.port}`;
@@ -140,7 +140,7 @@ test('付けた名前は、自分用の表示・撮影モード・シェア画�
     assert.equal((await post('企画チーム')).status, 200);
     const nameIn = async (port, p, headers) => safe((await req(port, p, { headers })).text);
     assert.equal((await nameIn(s.port, '/building', { Cookie: OWN })).floors.find((f) => f.key === keys[0]).name, '企画チーム');
-    assert.equal((await nameIn(s.port, '/building', { Cookie: STD })).floors.find((f) => f.key === keys[0]).name, '企画チーム');
+    assert.match((await nameIn(s.port, '/building', { Cookie: STD })).floors.find((f) => f.key === keys[0]).name, /^第\d+開発部$/, '撮影モードは付けた名前でなく架空の名前');
     assert.equal((await nameIn(s.port, `/share-snapshot?floor=${keys[0]}`, { Cookie: OWN })).title, '企画チーム');
     assert.ok((await nameIn(s.port, '/building/timeline', { Cookie: OWN })).floors.some((f) => f.name === '企画チーム'));
     const TOKEN = 'test-token-shoot-abcdef012345';

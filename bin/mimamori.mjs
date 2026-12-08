@@ -1,23 +1,17 @@
 #!/usr/bin/env node
-// git clone したフォルダで node bin/mimamori.mjs と実行する入口。空きポートを選び、データは利用者の設定フォルダに置き、ブラウザを開く。
+// mimamori コマンドの入口(npm i -g mimamori、または git clone したフォルダで node bin/mimamori.mjs)。空きポートを選び、データは利用者の設定フォルダに置き、ブラウザを開く。
 import fs from 'node:fs';
-import os from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { redactText } from '../lib/redact.mjs';
+import { configDir, writePort, clearPort } from '../lib/install-info.mjs';
 
 const pkgDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PREFERRED_PORT = 4317; // hook や tools の既定。空いていればこれを使う
 
-// 利用者のホーム配下の設定フォルダ(OS別)。MIMAMORI_HOME で上書きできる
-export function configDir(env = process.env, platform = process.platform, home = os.homedir()) {
-  if (env.MIMAMORI_HOME) return path.resolve(env.MIMAMORI_HOME);
-  if (platform === 'win32') return path.join(env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'mimamori');
-  if (platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'mimamori');
-  return path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'mimamori');
-}
+export { configDir };
 
 const canListen = (port) => new Promise((resolve) => {
   const s = net.createServer();
@@ -52,12 +46,16 @@ function openBrowser(url) {
   } catch { /* 同上 */ }
 }
 
-const HELP = `使い方: node bin/mimamori.mjs [--port 番号] [--no-open] [--demo]
+const HELP = `使い方: mimamori [--port 番号] [--no-open] [--demo]
+       mimamori hooks [--user | --project <フォルダ>] [--dry-run] [--yes] [--uninstall]
+(git clone したフォルダでは mimamori の代わりに node bin/mimamori.mjs)
   --port N     使うポート(省略時は ${PREFERRED_PORT}、使用中なら空きポート。--demo のときは 4390 から)
   --no-open    ブラウザを自動で開かない
   --demo       架空の台本を流すデモを起動する(Claude Code も設定も不要。保存先は一時フォルダで、終了時に消える)
   --help       この説明
   --version    バージョン
+  hooks        Claude Code に hook を入れる(先に npm i -g mimamori。npx の一時置き場からは入れられません)
+               --user も --project も付けないと、今いるフォルダの .claude/settings.json に絶対パスが入ります。ふだんは --user をお勧めします
 データの保存先: MIMAMORI_HOME(省略時は利用者の設定フォルダ)`;
 
 // デモ: 同梱の tools/demo.mjs(架空の台本・一時フォルダだけ使う)を、空きポートで起動して URL を知らせる。実データ・設定フォルダには触らない
@@ -87,6 +85,10 @@ async function runDemo(port, open) {
 }
 
 async function main(argv) {
+  if (argv[0] === 'hooks') {
+    const { main: hooksMain } = await import('../tools/install-hooks.mjs');
+    return hooksMain(argv.slice(1));
+  }
   let port = null;
   let open = true;
   let demo = false;
@@ -113,6 +115,8 @@ async function main(argv) {
 
   const env = { ...process.env, OFFICE_PORT: String(usePort), OFFICE_DATA_DIR: dataDir, OFFICE_PROJECTS_DIR: projectsDir, OFFICE_PROJECT_ROOT: process.env.OFFICE_PROJECT_ROOT || process.cwd() };
   const child = spawn(process.execPath, [path.join(pkgDir, 'office-server.mjs')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  writePort(usePort); // hook が同じポートへ送れるように
+  child.on('exit', () => clearPort(usePort));
   // 子のログも伏せ字を通してから出す(パス・認証情報を端末に残さない)
   const forward = (stream, sink) => {
     let buf = '';

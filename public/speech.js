@@ -1,7 +1,8 @@
 // 部長の発言の読み上げ(任意機能・既定OFF)。
-// ONにしたあとに画面へ新しく出た発言だけを、順番待ち(最大3件)で読む。声は VOICEVOX(あれば)→ブラウザの音声合成→無音の順。
+// ONにしたあとに画面へ新しく出た発言だけを、順番待ち(最大3件)で読む。声は VOICEVOX(あれば)→ブラウザの PC の中の日本語の声→無音の順。
 // すべての失敗は握りつぶし、画面は壊さない。スマホ(遠隔)は VOICEVOX の中継を使わず、ブラウザの音声合成だけ。
 import { speechText } from './speech-text.js';
+import { pickLocalJaVoice } from './speech-voice.js';
 // 読み上げの直前にも伏せ字をかける(サーバーの出口で伏せ済みだが、読み上げは声に出るので二重に守る)。サーバーと同じ実装を配信している
 import { redactText, clipRedacted } from '/shared/redact.mjs';
 
@@ -116,15 +117,26 @@ if (sw) {
     } catch { return false; } finally { URL.revokeObjectURL(url); }
   }
 
+  let noVoiceNoted = false;
+  function noteNoLocalVoice() {
+    if (noVoiceNoted) return;
+    noVoiceNoted = true;
+    const msg = 'PC の中の日本語の声が見つからないため、ブラウザの声では読み上げません(文を外へ送らないため)。VOICEVOX を使うと読み上げられます';
+    sw.title = msg;
+    try { console.info(`[mimamori] ${msg}`); } catch { /* 無視 */ }
+  }
+
   function viaBrowser(text, my) {
     return new Promise((resolve) => {
       try {
         const ss = window.speechSynthesis;
         if (!ss || typeof SpeechSynthesisUtterance === 'undefined') return resolve(false);
+        // PC の中の日本語の声が無いときは読まない(ネットワーク型の声は文が外へ送られうる)
+        const v = pickLocalJaVoice(Array.from(ss.getVoices?.() ?? []));
+        if (!v) { noteNoLocalVoice(); return resolve(false); }
         const u = new SpeechSynthesisUtterance(text);
         u.lang = 'ja-JP';
-        const v = ss.getVoices().find((x) => /^ja/i.test(x.lang));
-        if (v) u.voice = v;
+        u.voice = v;
         let done = false;
         const fin = (ok) => { if (!done) { done = true; resolve(ok); } };
         u.onend = () => fin(true);

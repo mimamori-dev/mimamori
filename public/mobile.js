@@ -83,6 +83,17 @@ stage.addEventListener('pointerup', (e) => {
   down = null;
   if (!moved && !stage.classList.contains('zoomed')) setZoom(true); // 拡大中のタップは人形の操作と区別できないので閉じない(ボタンで閉じる)
 });
+// PC: 「絵だけ表示」のボタンを、下の入力欄(行数・エラー・音声欄で背が変わる)のすぐ上へ置くため、入力欄の高さを CSS 変数に渡す(大きさが変わったときだけ測る)
+const ib = $('#inbox');
+if (ib && typeof ResizeObserver === 'function') {
+  const ro = new ResizeObserver(() => {
+    const h = ib.hidden ? 0 : Math.round(ib.getBoundingClientRect().height);
+    document.documentElement.style.setProperty('--ib-lift', h ? `${h + 8}px` : '0px');
+  });
+  ro.observe(ib);
+  // フロアを出たら観測をやめ、<html> に残る変数も外す(入るたびに観測が増えないように)
+  scope.onDispose(() => { ro.disconnect(); document.documentElement.style.removeProperty('--ib-lift'); });
+}
 mq.addEventListener('change', () => {
   if (mq.matches) { document.body.classList.remove('stage-only'); setZoom(false); return; }
   stage.classList.remove('zoomed'); document.body.classList.remove('stage-zoom'); setPicOnly(false);

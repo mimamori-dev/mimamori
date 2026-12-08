@@ -516,6 +516,14 @@ button.ex-row:hover, button.ex-row:focus-visible { background: #ece6f8; outline:
   .tag.is-working .n { font-size: 11px; }
 }
 
+/* 頭の上に出す作業中の名札: 引き出し線を短くして、本人の頭を指す */
+.tag.is-working.overhead { margin-top: -28px; }
+.tag.is-working.overhead::after { height: 9px; }
+@media (max-width: 760px) {
+  .tag.is-working.overhead { margin-top: -20px; }
+  .tag.is-working.overhead::after { height: 7px; }
+}
+
 /* 案件ボード: 名前だけの小さなチップ */
 .card.nm { padding: 3px 9px; font-size: 12px; font-weight: bold; border-radius: 12px; align-self: flex-start; }
 .card.nm .t { display: inline; -webkit-line-clamp: unset; }
@@ -695,4 +703,9 @@ html[data-theme="sunset"] body { background: linear-gradient(160deg, #ffe9d8 0%,
 }
 @media (min-width: 761px) and (max-width: 1060px) {
   .m-zoom { display: none; } /* 狭い PC では左の欄と下の入力欄の間に置く場所が無い(重なる)ため出さない */
+}
+@media (min-width: 1061px) {
+  /* 下の入力欄(中央寄せ・最大640px)と重ならないよう、入力欄の高さ(mobile.js が --ib-lift に入れる。行数・エラー・音声欄で変わる)のぶん上に置く。「絵だけ表示」中は入力欄が無いので右下のまま */
+  .m-zoom { bottom: calc(var(--gap) + var(--ib-lift, 0px)); }
+  body.stage-only .m-zoom { bottom: var(--gap); }
 }

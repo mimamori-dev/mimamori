@@ -9,9 +9,9 @@ import { createState, replaceRoster, resetWorkState, applyEvent, snapshot, seatO
 import { createInbox, validText, BODY_MAX as INSTRUCTION_BODY_MAX } from './lib/inbox.mjs';
 import { createFloor } from './lib/floor.mjs';
 import { createEgress } from './lib/egress.mjs';
-import { createFloorRegistry, FLOOR_NAME_HINT, COMPANY_HINT } from './lib/floor-registry.mjs';
+import { createFloorRegistry, FLOOR_NAME_HINT, COMPANY_HINT, DEFAULT_COMPANY } from './lib/floor-registry.mjs';
 import { summarize, createDailyTracker } from './lib/building.mjs';
-import { publicBuilding, publicDaily, publicTimeline } from './lib/building-view.mjs';
+import { publicBuilding, publicDaily, publicTimeline, shootMaskBuilding, shootMaskDaily, shootMaskTimeline } from './lib/building-view.mjs';
 import { shorten, clipInstruction, promptText, isInternalPrompt } from './lib/describe.mjs';
 import { createUsageMeter } from './lib/usage-meter.mjs';
 import { createCommandRunner, defaultCommands } from './lib/commands.mjs';
@@ -146,6 +146,7 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
   // 標準の表示は、許可リスト(lib/public-view.mjs)で型を決めて組み立てた値だけを送る。伏せ字(outbound)はその上に保険として重ねる(担当の定義名の別名もここ)
   const viewRefs = createRefs(); // 標準の表示のファイル一覧・フォルダ選択で、本物の場所の代わりに渡す目印
   const exportRedact = (v) => redactorFor(true).deep(v);
+  const exportSecrets = (v) => redactorFor(true).secrets(v); // SNS の投稿文の保存用(秘密の値だけ)
   // サーバーからブラウザへ送り出す出口(SSE・JSON 応答・フォルダ選択)は、この outbound / send / json のどれかを必ず通す
   // 許可名・席の別名は、利用者が入れた元の名簿(フォルダの担当定義ではない)から決める。別名の鍵は起動ごと
   const viewSalt = crypto.randomBytes(16);
@@ -163,15 +164,19 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     return policy;
   };
   // 社名・フロア名は設定値に置き換える(標準の表示。自分用の表示は、フロア名だけ足す)。フォルダ名由来のフロア名は自分用の表示だけ
+  // 撮影モード(標準の表示)は、設定した社名・フロア名ではなく架空の名前(DEFAULT_COMPANY・第N開発部)にする。金額・利用枠・トークン量は従来どおり
   const decorate = (name, out, floorId, res, own) => {
     if (!out || typeof out !== 'object') return out;
-    const title = own ? floorReg.ownNameOf(floorId) : floorReg.nameOf(floorId);
     const local = !clients.get(res)?.remote;
-    const put = (o) => { if (!o || typeof o !== 'object') return o; return own ? { ...o, title } : { ...o, ...(local ? { company: floorReg.company() } : {}), title }; };
+    // 遠隔(合言葉で通したスマホ)は撮影ではなく社長本人の画面なので、設定した名前は従来どおり(遠隔の社名は元から送らない)
+    const shoot = !own && local;
+    const title = own ? floorReg.ownNameOf(floorId) : shoot ? floorReg.fictionalNameOf(floorId) : floorReg.nameOf(floorId);
+    const put = (o) => { if (!o || typeof o !== 'object') return o; return own ? { ...o, title } : { ...o, ...(local ? { company: DEFAULT_COMPANY } : {}), title }; };
     if (name === 'snapshot') return put(out);
     if (name === 'office') return { ...out, snapshot: put(out.snapshot) };
     return out;
   };
+  const fictionName = (key) => { const f = floorReg.byKey(key); return f ? floorReg.fictionalNameOf(f.info.id) : ''; };
   const { setView, isOwn, outRedactor, outbound, send, sendBuilding, json, toolJson, allowed } = createEgress({ redactorFor, policyFor, decorate });
   function serveFile(res, root, rel, extraHeaders = {}) {
     // デコード後に検査する(%2e%2e や %00 を通さない)
@@ -459,7 +464,7 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     for (const f of projects.values()) { const q = f.state.quota; if (q && (!best || (q.updatedAt ?? -Infinity) >= (best.updatedAt ?? -Infinity))) best = q; }
     return liveQuota(best, nowMs);
   };
-  const floorCtx = { accountQuota, pricing, allowedRoot, estimatesFile, now, waitMaxSec, narrowTranscripts, clients, send, outRedactor, exportRedact, snsFile, snsPostedGraceMs, openMinIntervalMs, decisionGraceMs, deliverableGraceMs, assignBubbleMs, opener, revealer, approvalOn, approvals, getRemote: () => remote, readSmallJson, json, crossSite, isOwn, showFolderName, timers,
+  const floorCtx = { accountQuota, pricing, allowedRoot, estimatesFile, now, waitMaxSec, narrowTranscripts, clients, send, outRedactor, exportRedact, exportSecrets, snsFile, snsPostedGraceMs, openMinIntervalMs, decisionGraceMs, deliverableGraceMs, assignBubbleMs, opener, revealer, approvalOn, approvals, getRemote: () => remote, readSmallJson, json, crossSite, isOwn, showFolderName, timers,
     onChange: () => scheduleBuildingPush(),
     onActivity: (id, a) => tracker.record(id, { toolKind: a.kind === 'tool' ? toolKindOf(a.toolName) : null, alert: a.alert }) };
   const makeProject = (info) => createFloor(floorCtx, info);
@@ -486,11 +491,12 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     lastBuildingPush = now();
     if (!buildingClients.size) return;
     const b = internalBuilding();
-    const std = publicBuilding(b);
+    const std = shootMaskBuilding(publicBuilding(b), { company: DEFAULT_COMPANY, fictionName });
     let own = null;
+    let plain = null;
     for (const [res] of buildingClients) {
       if (res.destroyed || res.writableEnded) { buildingClients.delete(res); continue; }
-      if (isOwn(res)) { own ??= publicBuilding(b, { own: true }); sendBuilding(res, own); } else sendBuilding(res, std);
+      if (isOwn(res)) { own ??= publicBuilding(b, { own: true }); sendBuilding(res, own); } else if (buildingClients.get(res)?.remote) { plain ??= publicBuilding(b); sendBuilding(res, plain); } else sendBuilding(res, std);
     }
   }
   function scheduleBuildingPush() {
@@ -702,12 +708,12 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
       if (crossSite(req)) { res.writeHead(403); res.end(); return; }
       const entries = entriesNow();
       const b = internalBuilding(entries);
-      if (p === '/building') allowed(res, 200, publicBuilding(b, { own: isOwn(res) }));
-      else if (p === '/building/share-snapshot') allowed(res, 200, publicDaily(tracker.daily(entries), { company: b.company, staffTotal: b.staffTotal, tokensTotal: b.tokensTotal }));
-      else if (p === '/building/timeline') allowed(res, 200, publicTimeline(tracker.timeline(entries, { demoFill: demo })));
+      if (p === '/building') allowed(res, 200, isOwn(res) ? publicBuilding(b, { own: true }) : isRemote ? publicBuilding(b) : shootMaskBuilding(publicBuilding(b), { company: DEFAULT_COMPANY, fictionName }));
+      else if (p === '/building/share-snapshot') { const d = publicDaily(tracker.daily(entries), { company: b.company, staffTotal: b.staffTotal, tokensTotal: b.tokensTotal }); allowed(res, 200, isOwn(res) || isRemote ? d : shootMaskDaily(d, { company: DEFAULT_COMPANY, fictionName })); }
+      else if (p === '/building/timeline') { const t = publicTimeline(tracker.timeline(entries, { demoFill: demo })); allowed(res, 200, isOwn(res) || isRemote ? t : shootMaskTimeline(t, { fictionName })); }
       else {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
-        sendBuilding(res, publicBuilding(b, { own: isOwn(res) }));
+        sendBuilding(res, isOwn(res) ? publicBuilding(b, { own: true }) : isRemote ? publicBuilding(b) : shootMaskBuilding(publicBuilding(b), { company: DEFAULT_COMPANY, fictionName }));
         buildingClients.set(res, { remote: isRemote });
         req.on('close', () => buildingClients.delete(res));
       }
@@ -732,7 +738,7 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
         // 実在の名前(プロジェクト名・フォルダ名・ユーザー名)に当たる値は、スクショ・シェア画像に写らないよう受けない
         const t = typeof value === 'string' ? value.toLowerCase() : '';
         const osUser = (() => { try { return os.userInfo().username; } catch { return ''; } })();
-        // 付けた名前は撮影モード・シェア画像にも出るので、フォルダ名・プロジェクト名・ユーザー名に当たる値は断る
+        // 付けた名前は自分用の表示・自分用のシェア画像・遠隔に出る(撮影モードは架空の名前)ので、フォルダ名・プロジェクト名・ユーザー名に当たる値は断る
         const realTerms = nameCheckTerms([...[...registry.values()].flatMap((i) => [i.name, i.id, i.root ? path.basename(i.root) : null]), osUser, path.basename(os.homedir() || '')]);
         if (t && realTerms.some((n) => t.includes(n))) { allowed(res, 400, { error: 'real-name' }); return; }
         const saved = isFloor ? (value === '' ? floorReg.clearFloorName(target.info.id) : floorReg.setFloorName(target.info.id, value)) : floorReg.setCompany(value);
@@ -758,7 +764,9 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
       if (!proj) { notFound(res); return; }
       if (crossSite(req)) { res.writeHead(403); res.end(); return; }
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify(exportRedact(decorate('snapshot', publicMessage('snapshot', proj.snap(isRemote), policyFor(proj.id)), proj.id, res, false))));
+      const shared = publicMessage('snapshot', proj.snap(isRemote), policyFor(proj.id));
+      // 自分用の表示は設定した社名・フロア名のまま(フォルダ名由来の名前は画像に使わない)。撮影モードは架空の名前
+      res.end(JSON.stringify(exportRedact(isOwn(res) || isRemote ? { ...shared, company: floorReg.company(), title: floorReg.nameOf(proj.id) } : decorate('snapshot', shared, proj.id, res, false))));
     } else if (req.method === 'GET' && p === '/events') {
       if (!proj) { res.writeHead(404); res.end(); return; }
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
