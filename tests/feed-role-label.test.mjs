@@ -8,7 +8,7 @@ const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8'
 const cut = (from, to) => { const a = js.indexOf(from); const b = js.indexOf(to, a); assert.ok(a >= 0 && b > a, from); return js.slice(a, b); };
 const make = (members, nicknames = {}) => {
   const src = [
-    cut('const nickOf =', 'const labelOf'),
+    cut('const nickOf =', '// who は'),
     cut('const labelOf', '// 席の ID'),
     cut('function seatNick', 'const STATUS_WORD'),
   ].join('\n');
@@ -25,7 +25,10 @@ test('labelOf: 愛称(役職名)で出す。愛称に役職名を含む・愛称
   assert.equal(labelOf('部長'), '部長ミナト');
   assert.equal(labelOf('検査担当'), '検査担当');
   assert.equal(labelOf('名簿に無い担当'), '名簿に無い担当'); // 愛称が無い
-  assert.equal(labelOf('ノリさん'), 'ノリさん'); // 実行時の名前が愛称のとき(重ならない)
+  // 撮影モード相当: who が最初から愛称。名簿から役職を引く。重ねない場合は変わらない
+  assert.equal(labelOf('ノリさん'), 'ノリさん(実装担当)');
+  assert.equal(labelOf('部長ミナト'), '部長ミナト');
+  assert.equal(labelOf('検査担当'), '検査担当');
 });
 
 test('通知欄・確認カード・承認欄の3か所が labelOf を通し、title に全文を持つ', () => {
@@ -44,4 +47,11 @@ test('長い名前は1行で省略する(名前の部分だけ。スマホ幅で
   }
   assert.ok(/@media \(max-width: 760px\) \{[^\n]*\.card\.nm \.t \{[^}]*text-overflow: ellipsis/.test(css));
   assert.ok(/@media \(max-width: 760px\) \{ #feed-list \.who \{ max-width/.test(css));
+});
+
+test('活動ログ(.ac-who)も labelOf を通し、愛称(撮影モード相当)でも役職を引く。実在名は増やさない', () => {
+  assert.ok(js.includes("el('span', 'ac-who', lb)"));
+  const { labelOf } = make([{ seat: 'a', role: '実装担当', name: '実装担当', nickname: 'ミユさん', status: 'idle' }]);
+  assert.equal(labelOf('ミユさん'), 'ミユさん(実装担当)');
+  assert.equal(labelOf('C:/Users/x/work'), 'C:/Users/x/work'); // 名簿に無い値は足しも変換もしない
 });

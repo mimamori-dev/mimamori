@@ -731,9 +731,13 @@ let bubbleSeq = 0;
 
 // 役割名 -> 「ミナトくん」。部長のように愛称に役割が含まれるときは重ねない
 const nickOf = (role) => current.nicknames?.[role] ?? role;
-const labelOf = (role) => {
-  const n = nickForRole(role);
-  return n === role || n.includes(role) ? n : `${n}(${role})`;
+// who は役割名でも愛称でも来る(撮影モードの整形では最初から愛称)。名簿から席を引いて「愛称(役職)」にする
+const labelOf = (who) => {
+  const ms = current.members.filter((m) => m.nickname === who || seatRole(m) === who || m.name === who);
+  if (!ms.length) return nickOf(who);
+  const m = ms.find((x) => x.nickname === who) ?? ms.find((x) => x.status !== 'idle') ?? ms[0];
+  const n = seatNick(m), r = seatRole(m);
+  return !r || n === r || n.includes(r) ? n : `${n}(${r})`;
 };
 // 席の ID -> 3D の人形の ID。名簿の席(制作部など)はそのまま。開発部・調査部は dept ごとに名簿の並び順で dev-N / research-N に座らせる
 const deptKind = (d) => (/^(dev|開発)/.test(String(d ?? '')) ? 'dev' : /^(research|調査)/.test(String(d ?? '')) ? 'research' : null);
