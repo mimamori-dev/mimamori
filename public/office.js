@@ -1693,7 +1693,9 @@ function renderBoard() {
         li.style.setProperty('--c', colorOfName(c.owner));
         // 作業内容(件名・説明)は出さず、担当の名前だけ(同じ席が×2なら「ノリさん ×2」)
         li.classList.add('nm');
-        li.append(el('span', 't', `${nickForRole(c.owner)}${ownerCount(c.owner) > 1 ? ` ×${ownerCount(c.owner)}` : ''}`));
+        const cl = labelOf(c.owner);
+        li.title = cl;
+        li.append(el('span', 't', `${cl}${ownerCount(c.owner) > 1 ? ` ×${ownerCount(c.owner)}` : ''}`));
         if (Number.isFinite(c.pct) && key === 'working') {
           const bar = el('i', 'card-pg');
           bar.style.setProperty('--pct', `${Math.max(0, Math.min(100, Math.round(c.pct)))}%`);
@@ -1753,7 +1755,11 @@ function renderFeed(fresh) {
   list.replaceChildren(...rows.map((r, i) => {
     const li = el('li', i < newCount ? 'new' : '');
     li.style.setProperty('--c', colorOfName(r.who));
-    li.append(el('span', 'time', fmtTime(r.ts)), el('span', 'who', nickForRole(r.who)), el('span', 'text', r.text));
+    const lb = labelOf(r.who);
+    const who = el('span', 'who');
+    who.title = lb;
+    who.append(el('span', 'nm', lb)); // 名前だけ縮める(::before の点と時刻・本文は崩さない)
+    li.append(el('span', 'time', fmtTime(r.ts)), who, el('span', 'text', r.text));
     return li;
   }));
   if (!rows.length) list.replaceChildren(el('li', 'empty', 'まだ通知はありません。作業が始まると、ここに新しい順で出ます'));
@@ -2480,7 +2486,10 @@ function renderActivity() {
     li.style.setProperty('--kc', KIND_COLOR[r.kind] ?? '#9c92b3');
     const text = el('span', 'ac-text');
     text.append(el('i', '', KIND_LABEL[r.kind] ?? String(r.kind ?? '')), document.createTextNode(String(r.text ?? '')));
-    li.append(el('span', 'ac-time', fmtTime(r.ts)), el('span', 'ac-who', nickForRole(String(r.who ?? ''))), text);
+    const lb = labelOf(String(r.who ?? ''));
+    const who = el('span', 'ac-who', lb);
+    who.title = lb;
+    li.append(el('span', 'ac-time', fmtTime(r.ts)), who, text);
     return li;
   }));
 }

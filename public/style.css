@@ -158,7 +158,10 @@ h1, h2 { margin: 0; }
 #feed-list .time { grid-row: span 2; font-size: 10px; color: var(--ink-soft); font-variant-numeric: tabular-nums; padding-top: 2px; }
 #feed-list .who { font-weight: bold; font-size: 11px; display: flex; align-items: center; gap: 5px; }
 #feed-list .who::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--c, #ccc); }
+#feed-list .who .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#feed-list .who::before { flex: none; }
 #feed-list .text { word-break: break-all; }
+@media (max-width: 760px) { #feed-list .who { max-width: 11em; } .ac-who { max-width: 9em; } }
 
 /* 3D に重ねるラベル */
 .tag {
@@ -527,6 +530,7 @@ button.ex-row:hover, button.ex-row:focus-visible { background: #ece6f8; outline:
 /* 案件ボード: 名前だけの小さなチップ */
 .card.nm { padding: 3px 9px; font-size: 12px; font-weight: bold; border-radius: 12px; align-self: flex-start; }
 .card.nm .t { display: inline; -webkit-line-clamp: unset; }
+@media (max-width: 760px) { .card.nm .t { display: inline-block; max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; } } /* 愛称(役職)が長いとき、1行で省略(全文は title) */
 
 /* 音声入力ボタン */
 #ib-mic { flex: none; display: inline-flex; align-items: center; gap: 6px; border: 1.5px solid #8c78d0; background: #fff; color: #5b49a8; border-radius: 16px; padding: 6px 12px; font: inherit; font-size: 13px; font-weight: bold; cursor: pointer; }
