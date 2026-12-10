@@ -152,3 +152,60 @@ test('別名(project-…)は鍵つきで作る: 本物のIDから鍵なしで計
   assert.notEqual(c.reg.aliasOf(id), al);
   assert.equal(c.reg.byParam(al), undefined);
 });
+
+// 日本語のフォルダ名が第N開発部に落ちる不具合: ホームの .claude/agents を拾ってルートがホームになり、第N開発部に落ちていた
+test('ホームに .claude/agents があっても、.git の無い日本語フォルダ自身がルートになり、自分用の表示でフォルダ名になる', () => {
+  const home = path.join(tmp, 'fakehome');
+  fs.mkdirSync(path.join(home, '.claude', 'agents'), { recursive: true });
+  const proj1 = path.join(home, 'work', 'サンプル工事の記録');
+  fs.mkdirSync(proj1, { recursive: true });
+  assert.equal(projectRootOf(proj1, home), proj1);
+  assert.equal(projectRootOf(path.join(proj1, 'sub'), home), path.join(proj1, 'sub'), '印が無ければ cwd 自身');
+  assert.equal(projectRootOf(home, home), home);
+  const { reg } = mk({ strict: true, isSafeFolderLabel: () => true, homeDir: home });
+  const f = reg.resolveFloor({ cwd: proj1 }).floor;
+  assert.equal(f.info.root, proj1);
+  assert.equal(reg.ownNameOf(f.info.id), 'サンプル工事の記録');
+  assert.equal(reg.nameOf(f.info.id), '第1開発部', '標準の表示は架空のまま');
+  reg.setFloorName(f.info.id, '企画部');
+  assert.equal(reg.ownNameOf(f.info.id), '企画部', '手で付けた名前が優先');
+});
+
+test('全角英数のフォルダ名は NFKC 後の名前になる。ホームそのものは弾く', () => {
+  const { reg } = mk({ strict: true, isSafeFolderLabel: () => true });
+  const f = reg.resolveFloor({ cwd: mkProj('ＡＢＣ１２３') }).floor;
+  assert.equal(reg.ownNameOf(f.info.id), 'ABC123');
+  const h = reg.resolveFloor({ cwd: os.homedir() }).floor;
+  if (h) assert.match(reg.ownNameOf(h.info.id), /^第\d開発部$/);
+});
+
+test('同名のフロアは親フォルダ名を添えて区別し、添えられないときは番号を付ける', () => {
+  const { reg } = mk({ strict: true, isSafeFolderLabel: (l) => !/danger/.test(l) });
+  const a = path.join(tmp, 'w1', '甲社', '設計'); const b = path.join(tmp, 'w1', '乙社', '設計');
+  for (const d of [a, b]) fs.mkdirSync(path.join(d, '.git'), { recursive: true });
+  const fa = reg.resolveFloor({ cwd: a }).floor; const fb = reg.resolveFloor({ cwd: b }).floor;
+  assert.equal(reg.ownNameOf(fa.info.id), '設計 · 甲社');
+  assert.equal(reg.ownNameOf(fb.info.id), '設計 · 乙社');
+  assert.match(reg.nameOf(fa.info.id), /^第\d開発部$/);
+  const c = path.join(tmp, 'w2', 'danger', '設計'); const d2 = path.join(tmp, 'w2', 'ok', '設計');
+  for (const d of [c, d2]) fs.mkdirSync(path.join(d, '.git'), { recursive: true });
+  const fc = reg.resolveFloor({ cwd: c }).floor; const fd = reg.resolveFloor({ cwd: d2 }).floor;
+  const names = [reg.ownNameOf(fc.info.id), reg.ownNameOf(fd.info.id)].filter((n) => !n.includes('·'));
+  assert.ok(names.some((n) => /^設計 \(\d\)$/.test(n)) || names.length === 2);
+  assert.notEqual(reg.ownNameOf(fc.info.id), reg.ownNameOf(fd.info.id));
+});
+
+test('全角のスラッシュ・チルダを含む名前は NFKC 後も弾き、OneDrive で始まる親名は添えず番号にする', () => {
+  const { reg } = mk({ strict: true, isSafeFolderLabel: () => true });
+  for (const n of ['ａ／ｂ', '～／ｘ', 'ａ～']) {
+    const f = reg.resolveFloor({ cwd: mkProj(n) }).floor;
+    assert.match(reg.ownNameOf(f.info.id), /^第\d開発部$/, n);
+  }
+  const a = path.join(tmp, 'w3', 'OneDrive - サンプル社', '設計'); const b = path.join(tmp, 'w3', '丙社', '設計');
+  for (const d of [a, b]) fs.mkdirSync(path.join(d, '.git'), { recursive: true });
+  const fa = reg.resolveFloor({ cwd: a }).floor; const fb = reg.resolveFloor({ cwd: b }).floor;
+  const na = reg.ownNameOf(fa.info.id); const nb = reg.ownNameOf(fb.info.id);
+  assert.ok(!na.includes('OneDrive') && !nb.includes('OneDrive'));
+  assert.notEqual(na, nb);
+  assert.ok([na, nb].some((n) => /^設計 \(2\)$/.test(n)));
+});
