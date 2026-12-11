@@ -4,6 +4,7 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { redactPaths, redactText, clipRedacted } from '/shared/redact.mjs'; // サーバーと同じ伏せ字の実装(二重実装しない)
 import { createArrivalTracker, ARRIVAL_TEXT, counterText, closingText } from './arrival.js';
 import { createScope } from './floor-scope.js';
+import { bubbleText, freshExchange, staffScore, bossCard, fmtScore, listenText, isOwnView } from './exchange-view.js';
 
 // 1つのフロアのオフィス画面を作る(import しただけでは何も接続しない)。戻り値の dispose で、タイマー・イベント・EventSource・WebGL を全部捨てる。
 // floor.js が先にフロアの DOM(#stage など)を root の中に作ってから呼ぶ。
@@ -126,6 +127,30 @@ controls.maxPolarAngle = Math.PI / 2 - ELEVATION + 0.2;
 controls.minZoom = 0.8;
 controls.maxZoom = 2.6;
 controls.update();
+
+// 席の詳細: 3D の人形を押す(動かしたときは押したことにしない)。詳細パネルは exchange.js
+function openSeatDetail(id) {
+  const m = current.members.find((x) => aid(x.seat) === id);
+  if (m) window.dispatchEvent(new CustomEvent('mimamori:seat-click', { detail: { seat: m.seat } }));
+}
+const pickRay = new THREE.Raycaster();
+let pickDown = null;
+renderer.domElement.addEventListener('pointerdown', (e) => { pickDown = { x: e.clientX, y: e.clientY, t: Date.now() }; });
+renderer.domElement.addEventListener('pointerup', (e) => {
+  const d = pickDown; pickDown = null;
+  if (lite || !d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6 || Date.now() - d.t > 600) return;
+  const r = renderer.domElement.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  pickRay.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+  let best = null;
+  for (const [id, a] of avatars) {
+    if (id === 'president' || !a.body.visible) continue;
+    const hit = pickRay.intersectObject(a.body, true)[0];
+    if (hit && (!best || hit.distance < best.dist)) best = { id, dist: hit.distance };
+  }
+  if (best) openSeatDetail(best.id);
+});
+renderer.domElement.title = '担当を押すと、やりとりの履歴と評価が見られます';
 
 const hemi = new THREE.HemisphereLight(0xffffff, 0xf3e8d8, 2.6);
 scene.add(hemi);
@@ -270,6 +295,36 @@ for (const m of envMeshes) {
 const SKIN = '#ffe1c9';
 const avatars = new Map();
 
+// 作業中のノートPCの背面に重ねる「流れる文字」の板。文字の絵は3種類だけ作って(固定の線)、席ごとに複製し、offset を動かして流す
+const screenBases = [3, 5, 7].map((seed) => {
+  const c = document.createElement('canvas');
+  c.width = 32; c.height = 64;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(30,30,50,0.9)';
+  g.fillRect(0, 0, 32, 64);
+  g.fillStyle = '#ffffff';
+  for (let r = 0; r < 16; r++) {
+    const ind = ((r * seed) % 3) * 3;
+    const w = 6 + ((r * seed * 7) % 18);
+    g.fillRect(3 + ind, r * 4 + 1, Math.min(w, 26 - ind), 2);
+  }
+  const tx = new THREE.CanvasTexture(c);
+  tx.wrapT = THREE.RepeatWrapping;
+  tx.repeat.set(1, 0.5);
+  return tx;
+});
+let screenSeq = 0;
+function addScreen(laptopBack, color) {
+  const tx = screenBases[screenSeq++ % screenBases.length].clone();
+  tx.needsUpdate = true;
+  const m = new THREE.MeshBasicMaterial({ map: tx, color: new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.55), transparent: true, opacity: 0.9, depthWrite: false });
+  const p = new THREE.Mesh(new THREE.PlaneGeometry(0.64, 0.4), m);
+  p.position.set(0, 0, 0.025);
+  p.visible = false;
+  laptopBack.add(p);
+  return p;
+}
+
 function buildSeat(seatId, cfg) {
   const root = new THREE.Group();
   root.position.set(cfg.x, 0, cfg.z);
@@ -289,6 +344,7 @@ function buildSeat(seatId, cfg) {
     mesh(box(0.75, 0.04, 0.5), mat('#d9d4e2'), 0, 1.08, -0.05, desk);
     laptopBack = mesh(box(0.75, 0.5, 0.04), new THREE.MeshStandardMaterial({ color: '#e6e1ee', roughness: 0.6, flatShading: true }), 0, 1.32, 0.2, desk);
     laptopBack.rotation.x = -0.25;
+    laptopBack.userData.screen = addScreen(laptopBack, cfg.color);
     const mugColor = bookColors[Math.abs(seatId.length * 7) % bookColors.length];
     mesh(new THREE.CylinderGeometry(0.11, 0.1, 0.22, 10), mat(mugColor), 0.72, 1.17, 0.1, desk);
     mesh(box(0.42, 0.03, 0.56), mat('#ffffff'), -0.68, 1.07, 0.05, desk).rotation.y = 0.25;
@@ -299,6 +355,7 @@ function buildSeat(seatId, cfg) {
     mesh(box(0.75, 0.04, 0.5), mat('#d9d4e2'), 0, 1.1, 0, lap);
     laptopBack = mesh(box(0.75, 0.5, 0.04), new THREE.MeshStandardMaterial({ color: '#e6e1ee', roughness: 0.6, flatShading: true }), 0, 1.36, 0.24, lap);
     laptopBack.rotation.x = -0.25;
+    laptopBack.userData.screen = addScreen(laptopBack, cfg.color);
   }
 
   const body = new THREE.Group();
@@ -344,11 +401,20 @@ function buildSeat(seatId, cfg) {
   bubbleObj.center.set(0.5, 1);
   bubbleObj.position.set(0, 2.55 + (cfg.lift ?? 0), 0);
   body.add(bubbleObj);
+  // 部長と担当のやりとりの吹き出し(いつもの吹き出しの上に重ねる。数秒で消える)
+  const xWrap = el('div', 'bubble-anchor xchg-anchor');
+  xWrap.style.zIndex = 120;
+  const xObj = new CSS2DObject(xWrap);
+  xObj.center.set(0.5, 1);
+  xObj.position.set(0, 2.55 + (cfg.lift ?? 0), 0);
+  body.add(xObj);
 
   // 名札(机の前の床)
   const tag = el('div', 'tag');
   tag.style.setProperty('--c', cfg.color);
   const name = el('span', 'n');
+  const sc = el('span', 'sc'); // 最新の評価の点(評価があるときだけ)
+  sc.hidden = true;
   const tok = el('span', 'tok');
   const role = el('span', 'r');
   const pg = el('span', 'pg');
@@ -357,15 +423,19 @@ function buildSeat(seatId, cfg) {
   const pgTxt = el('b', 'pg-pct');
   const pgNow = el('em', 'pg-now');
   pg.append(pgBar, pgTxt, pgNow);
-  tag.append(name, role, tok, pg);
+  tag.append(name, sc, role, tok, pg);
   tag.style.zIndex = 50;
+  if (seatId !== 'president') { // 名札を押すと詳細(やりとりの履歴・評価)が開く
+    tag.classList.add('clickable');
+    tag.addEventListener('click', () => openSeatDetail(seatId));
+  }
   const tagObj = new CSS2DObject(tag);
   tagObj.position.set(cfg.tagX ?? 0, 0.1, cfg.tagZ ?? (cfg.table ? 2.95 : 1.85));
   root.add(tagObj);
 
   avatars.set(seatId, {
-    cfg, root, body, head, arms, laptopBack, bubbleWrap, tagObj, name, role, tok, pg, pgBar, pgTxt, pgNow,
-    phase: Math.random() * Math.PI * 2, stand: 0,
+    cfg, root, body, head, arms, laptopBack, bubbleWrap, xWrap, sc, tagObj, name, role, tok, pg, pgBar, pgTxt, pgNow,
+    phase: Math.random() * Math.PI * 2, stand: 0, lean: 0, kataAt: Math.random() * 4,
     shown: { kind: null, text: null },
   });
 }
@@ -380,6 +450,32 @@ for (const [id, a] of avatars) {
   ring.visible = false;
   a.body.add(ring);
   a.ring = ring;
+}
+
+// 作業中の手元に、ときどき「カタカタ」と小さな文字を出す。要素は3つだけ作って使い回す(固定の言葉だけ。作業の中身は出さない)
+const KATA_WORDS = ['カタ', 'カタカタ', 'タタッ', 'カタッ'];
+const KATA_LIFE = 1.2; // 秒(style.css の kata-a/kata-b と合わせる)
+const kataPool = [0, 1, 2].map(() => {
+  const e = el('div', 'kata');
+  e.append(el('span'));
+  e.style.zIndex = 70;
+  const o = new CSS2DObject(e);
+  o.visible = false;
+  scene.add(o);
+  return { o, e, sp: e.firstElementChild, until: 0, flip: false };
+});
+let kataNext = 0;
+let kataSeq = 0;
+function spawnKata(a, t) {
+  const slot = kataPool.find((k) => k.until === 0);
+  if (!slot) return;
+  slot.until = t + KATA_LIFE;
+  slot.flip = !slot.flip;
+  slot.e.classList.toggle('b', slot.flip); // アニメーション名を替えて、読み取りなしで頭から再生し直す
+  slot.e.style.setProperty('--c', a.cfg.color);
+  slot.sp.textContent = KATA_WORDS[kataSeq++ % KATA_WORDS.length];
+  slot.o.position.set(a.root.position.x + (kataSeq % 2 ? 0.35 : -0.35), 1.75 + a.stand, a.root.position.z + 0.85);
+  slot.o.visible = true;
 }
 
 // ---------- 社長室(ガラス壁の小部屋と、机に座る社長) ----------
@@ -1157,13 +1253,14 @@ function applySnapshot(snap, fresh) {
     if (m.status === 'done' && prev?.status !== 'done') { let at = Date.now(); if (m.seat !== 'bucho') { at = Math.max(at, nextDoneAt); nextDoneAt = at + doneGap(); } doneFrom.set(m.seat, at); doneUntil.set(m.seat, at + DONE_SHOW_MS); if (m.seat !== 'bucho') lastDoneId = aid(m.seat); }
     seen.set(m.seat, { status: m.status });
   }
-  current = { members: snap.members ?? [], nicknames: snap.nicknames ?? {}, board: snap.board ?? [], counters: snap.counters ?? {}, log: snap.log ?? [], quota: snap.quota ?? null, answers: Array.isArray(snap.answers) ? snap.answers.filter((x) => x && typeof x === 'object') : null, decisions: Array.isArray(snap.decisions) ? snap.decisions : [], instructions: Array.isArray(snap.instructions) ? snap.instructions.filter((x) => x && typeof x === 'object') : [], reviewing: snap.reviewing && typeof snap.reviewing === 'object' ? snap.reviewing : null, waiting: normWaiting(snap.waiting), activity: Array.isArray(snap.activity) ? snap.activity.filter((x) => x && typeof x === 'object').slice(0, 200) : null };
+  current = { members: snap.members ?? [], nicknames: snap.nicknames ?? {}, board: snap.board ?? [], counters: snap.counters ?? {}, log: snap.log ?? [], quota: snap.quota ?? null, answers: Array.isArray(snap.answers) ? snap.answers.filter((x) => x && typeof x === 'object') : null, decisions: Array.isArray(snap.decisions) ? snap.decisions : [], instructions: Array.isArray(snap.instructions) ? snap.instructions.filter((x) => x && typeof x === 'object') : [], reviewing: snap.reviewing && typeof snap.reviewing === 'object' ? snap.reviewing : null, waiting: normWaiting(snap.waiting), activity: Array.isArray(snap.activity) ? snap.activity.filter((x) => x && typeof x === 'object').slice(0, 200) : null, evals: snap.evaluations && typeof snap.evaluations === 'object' ? snap.evaluations : null };
   if (snap.usage) usage = snap.usage;
   if (fresh && current.reviewing) roomFresh = true;
   updateReview(fresh);
   renderInbox(snap.inbox);
   renderInstructions(snap);
   renderAvatars();
+  exchangeSync();
   renderBoard();
   renderFeed(fresh);
   renderCounters();
@@ -1244,7 +1341,7 @@ function renderInbox(inbox) {
   if (show) {
     const st = $('#ib-status');
     st.className = `ib-status${ibInfo.listening ? ' on' : ''}`;
-    const msg = ibInfo.listening ? '部長は待ち受け中' : '部長は今、指示を受け付けていません';
+    const msg = listenText(ibInfo); // 止まっていても受け付ける(溜めて、部長が戻ったら渡す)
     st.innerHTML = '<i></i><span></span>';
     st.querySelector('span').textContent = msg;
     if (!ibInfo.listening) {
@@ -1256,7 +1353,7 @@ function renderInbox(inbox) {
       st.append(h, note);
       st.append(el('span', 'ib-keep', '部長が待ち受けを再開するまで、送った指示は溜まります(消えません)'));
     }
-    if (ibInfo.pending > 0) st.append(el('span', 'sent', `送信済み(部長の受け取り待ち ${ibInfo.pending} 件)`));
+    if (ibInfo.listening && ibInfo.pending > 0) st.append(el('span', 'sent', `送信済み(部長の受け取り待ち ${ibInfo.pending} 件)`));
   }
   if (show !== was) layout();
 }
@@ -1319,6 +1416,33 @@ function heartSvg() {
   return svg;
 }
 
+// ---------- やりとりの吹き出し(部長→担当は部長の席、担当→部長は担当の席に出す) ----------
+const XCHG_MS = 7000;
+const xBase = new Map(); // 席 -> 最後に吹き出しにした履歴の時刻
+function exchangeSync() {
+  const own = isOwnView(document.cookie);
+  const bossM = current.members.find((m) => m.seat === 'bucho');
+  const bossNick = bossM ? redactText(seatNick(bossM)) : '部長';
+  for (const m of current.members) {
+    if (m.seat === 'bucho') continue;
+    const h = freshExchange(m.history, xBase.get(m.seat) ?? 0, Date.now());
+    if (!h) continue;
+    xBase.set(m.seat, h.t);
+    const dir = h.dir === 'back' ? 'back' : 'to';
+    const a = avatars.get(dir === 'to' ? 'bucho' : aid(m.seat));
+    if (!a) continue;
+    const other = redactText(dir === 'to' ? seatNick(m) : bossNick);
+    const b = el('div', `bubble xchg ${dir}`);
+    b.style.setProperty('--c', colorOfSeat(dir === 'to' ? 'bucho' : m.seat));
+    if (a.shown?.kind) b.style.translate = '0 -62px'; // いつもの吹き出しが出ているときは、その上に出す
+    b.append(el('span', 'xi', dir === 'to' ? '✉→' : '✉←'), el('span', 't', redactText(bubbleText(h, { own, other }))));
+    a.xWrap.replaceChildren(b);
+    a.xWrap.style.zIndex = 120 + ++bubbleSeq;
+    const mine = ++a.xSeq || (a.xSeq = 1);
+    setTimeout(() => { if (a.xSeq === mine) a.xWrap.replaceChildren(); }, XCHG_MS);
+  }
+}
+
 function renderAvatars() {
   // スマホ幅は吹き出し・ハートが混むので、完了は同時に最大2件(レビュー中の吹き出しがあるぶんは減らす)、ハートは1件だけ
   let doneLeft = mobileMq.matches ? Math.max(0, Math.min(2, 3 - rvWanted.size)) : Infinity;
@@ -1348,6 +1472,13 @@ function renderAvatars() {
     const role = seatRole(m);
     a.name.textContent = countOf(m) > 1 ? `${nick} ×${countOf(m)}` : nick;
     a.role.textContent = role; // 担当(役職名)は必ず出す
+    const score = m.seat === 'bucho' ? bossCard(current.evals) : staffScore(current.evals, m.seat);
+    if (score) { // 評価があるときだけ小さな点数を出す。低いときは色だけでなく印(⚠)も付ける
+      a.sc.hidden = false;
+      a.sc.className = `sc${score.low ? ' low' : ''}`;
+      a.sc.textContent = `${score.low ? '⚠' : '★'}${fmtScore(score.total)}`;
+      a.sc.title = `最新の評価 ${fmtScore(score.total)}点${score.low ? '(6点未満)' : ''}`;
+    } else a.sc.hidden = true;
     let kind = null;
     let text = '';
     let quietBranch = false;
@@ -2204,6 +2335,8 @@ function animate(now = 0) {
     let y = a.stand;
     let tilt = 0;
     let look = 0;
+    let leanT = 0;
+    let shoulder = 0;
     if (walking) {
       y += Math.abs(Math.sin(t * 11 + a.phase)) * 0.1;
       a.arms[0].rotation.x = 0.2 + Math.sin(t * 11 + a.phase) * 0.5;
@@ -2213,10 +2346,22 @@ function animate(now = 0) {
       a.arms[0].rotation.x = a.arms[1].rotation.x = 0.2;
       a.head.rotation.x = 0;
     } else if (st === 'working') {
-      y += Math.abs(Math.sin(t * 9 + a.phase)) * 0.04;
-      a.arms[0].rotation.x = 0.35 + Math.sin(t * 16 + a.phase) * 0.18;
-      a.arms[1].rotation.x = 0.35 + Math.sin(t * 16 + a.phase + Math.PI) * 0.18;
-      a.head.rotation.x = 0.12;
+      // 作業中: 体を前に傾け、両手を交互に素早く打つ。ときどき勢いが強まる(打鍵のまとまり)。頭と肩は小さく揺れる
+      leanT = 0.08;
+      if (REDUCED_MOTION) {
+        a.arms[0].rotation.x = a.arms[1].rotation.x = 0.55;
+        a.head.rotation.x = 0.2;
+      } else {
+        const burst = 0.8 + Math.sin(t * 2.3 + a.phase) * 0.2;
+        const tp = t * 30 + a.phase;
+        y += Math.abs(Math.sin(t * 9 + a.phase)) * 0.03;
+        a.arms[0].rotation.x = 0.55 + Math.sin(tp) * 0.3 * burst;
+        a.arms[1].rotation.x = 0.55 - Math.sin(tp) * 0.3 * burst;
+        a.head.rotation.x = 0.2 + Math.sin(t * 9 + a.phase) * 0.05;
+        tilt = Math.sin(t * 7.3 + a.phase) * 0.05;
+        shoulder = Math.sin(t * 6 + a.phase) * 0.03;
+        look = Math.sin(t * 3.1 + a.phase) * 0.06;
+      }
     } else if (st === 'done') {
       y += Math.abs(Math.sin(t * 5 + a.phase)) * 0.18;
       a.arms[0].rotation.x = a.arms[1].rotation.x = -2.4;
@@ -2228,12 +2373,14 @@ function animate(now = 0) {
     } else if (a.staff && !away && !REDUCED_MOTION) {
       // 待機: 席で体を軽く揺らし、ゆっくり周りを見回す。人ごとにずらした周期で、ときどき伸びをする
       y += Math.sin(t * 1.8 + a.phase) * 0.025;
-      look = Math.sin(t * 0.6 + a.phase * 2) * 0.45;
-      tilt = Math.sin(t * 1.1 + a.phase) * 0.05;
-      const cyc = (t + a.phase * 7) % 11;
-      const up = cyc < 1.6 ? Math.sin((Math.PI * cyc) / 1.6) : 0;
-      a.arms[0].rotation.x = a.arms[1].rotation.x = 0.35 - up * 2.6;
-      a.head.rotation.x = -up * 0.2;
+      look = Math.sin(t * 0.45 + a.phase * 2) * 0.6; // ゆっくり周りを見る(作業中の小刻みな揺れと対照的に、大きくゆっくり)
+      tilt = Math.sin(t * 0.9 + a.phase) * 0.07;
+      const cyc = (t + a.phase * 7) % 8;
+      const up = cyc < 2.4 ? Math.sin((Math.PI * cyc) / 2.4) : 0;
+      a.arms[0].rotation.x = a.arms[1].rotation.x = 0.2 - up * 2.5;
+      a.head.rotation.x = -up * 0.3;
+      leanT = -up * 0.07;
+      shoulder = Math.sin(t * 1.3 + a.phase) * 0.02;
     } else {
       y += Math.sin(t * 1.8 + a.phase) * 0.012;
       a.arms[0].rotation.x = a.arms[1].rotation.x = 0.35;
@@ -2241,13 +2388,27 @@ function animate(now = 0) {
     }
     if (id === 'president' && a.asking) a.head.rotation.x = a.nodding && !REDUCED_MOTION ? -0.12 + Math.sin(t * 6) * 0.2 : -0.3; // 顔を上げて部長を見る。報告のときはうなずく
     a.body.position.y = y;
+    a.lean += (leanT - a.lean) * 0.1;
+    a.body.rotation.x = a.lean;
+    a.body.rotation.z = shoulder;
     if (a.ring) { a.ring.visible = st === 'working'; a.ring.position.y = 0.06 - y; a.ring.scale.setScalar(1 + Math.sin(t * 4 + a.phase) * 0.06); }
     a.head.rotation.z = tilt;
     a.head.rotation.y = look;
-    const glow = st === 'working' && !away ? 0.55 + Math.sin(t * 4 + a.phase) * 0.15 : 0;
+    const busy = st === 'working' && !away;
+    const glow = busy ? (REDUCED_MOTION ? 0.9 : 0.95 + Math.sin(t * 7 + a.phase) * 0.25) : 0;
     a.laptopBack.material.emissive.set(a.cfg.color);
     a.laptopBack.material.emissiveIntensity = glow;
+    const scr = a.laptopBack.userData.screen;
+    if (scr) {
+      if (scr.visible !== busy) scr.visible = busy;
+      if (busy && !REDUCED_MOTION) scr.material.map.offset.y = (t * 0.9 + a.phase) % 1; // 文字が流れる
+    }
+    if (busy && fxFull() && t >= a.kataAt) { // 1人あたり4〜7秒に1回まで・画面全体で0.7秒に1回まで・同時3個まで
+      a.kataAt = t + 4 + Math.random() * 3;
+      if (t >= kataNext) { kataNext = t + 0.7; spawnKata(a, t); }
+    }
   }
+  for (const k of kataPool) if (k.until && t > k.until) { k.until = 0; k.o.visible = false; }
   tickHearing();
   tickReporting();
   tickAssign();
@@ -2275,41 +2436,6 @@ const pauseCss = () => { root.classList.toggle('paused', document.hidden); if (!
 document.addEventListener('visibilitychange', pauseCss);
 pauseCss();
 kick();
-
-// ---------- スマホ用QR(PC 側の画面だけ。遠隔用の口は /remote-info を返さない) ----------
-(async () => {
-  try {
-    const r = await fetch('/remote-info', { cache: 'no-store' });
-    // 遠隔が無効(OFFICE_REMOTE=1 なし)なら { enabled:false }(200)。古いサーバーの 404 も同じ扱い。PC の画面でだけ有効にする方法を案内する
-    const info = r.status === 404 ? { enabled: false } : await r.json();
-    if (info.enabled === false) {
-      if (!['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)) return;
-      $('#qr').hidden = true;
-      $('#phone-on').hidden = true;
-      $('#phone-off').hidden = false;
-      $('#phone').hidden = false;
-      return;
-    }
-    if (!info?.url) return;
-    // 合言葉入りの QR は、「スマホで見る」を開いている間だけ描く(開きっぱなしの画面を撮られても読めないよう、閉じたら消し、60秒で自動で閉じる)
-    const { default: qrcode } = await import('/vendor/qr/qrcode.mjs');
-    const qrImg = $('#qr');
-    const phone = $('#phone');
-    let closeTimer = null;
-    const hideQr = () => { clearTimeout(closeTimer); qrImg.removeAttribute('src'); phone.open = false; };
-    phone.addEventListener('toggle', () => {
-      clearTimeout(closeTimer);
-      if (!phone.open) { qrImg.removeAttribute('src'); return; }
-      const qr = qrcode(0, 'M');
-      qr.addData(info.url);
-      qr.make();
-      qrImg.src = qr.createDataURL(5, 8);
-      closeTimer = setTimeout(hideQr, 60_000);
-    });
-    phone.hidden = false;
-  } catch { /* QR が出せなくても本体の表示は止めない */ }
-})();
-
 
 // ---------- PC の画面だけで使う部品(エクスプローラー・コマンド窓・活動ログ)。遠隔・スマホ幅では出さない ----------
 const pcOnly = () => ibInfo?.canSend === true && !mobileMq.matches;

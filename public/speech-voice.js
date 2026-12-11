@@ -1,7 +1,59 @@
 // ブラウザの声の選び方(ブラウザ・node 両用の純粋関数)。
-// 読み上げる文を提供元のサーバーへ送らないよう、PC の中の声(localService が true)の日本語だけを選ぶ。
-// localService が未定義の環境は、PC の中の声と確かめられないので選ばない。
+// 読み上げる文を提供元のサーバーへ送らないよう、PC の中の声(localService が true)の日本語だけを使う。
+// localService が未定義の環境は、PC の中の声と確かめられないので使わない。インターネットの声は一覧にも出さない。
+const isLocalJa = (v) => !!v && v.localService === true && typeof v.lang === 'string' && /^ja/i.test(v.lang) && typeof v.name === 'string';
+
+/** 設定の一覧に出す声(PC の中の日本語の声だけ。名前順で、同じ名前+lang は1つ) */
+export function localJaVoices(voices) {
+  if (!Array.isArray(voices)) return [];
+  const seen = new Set();
+  return voices.filter(isLocalJa).filter((v) => { const k = voiceKey(v); if (seen.has(k)) return false; seen.add(k); return true; }).sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+}
+
 export function pickLocalJaVoice(voices) {
-  if (!Array.isArray(voices)) return null;
-  return voices.find((v) => v && v.localService === true && typeof v.lang === 'string' && /^ja/i.test(v.lang)) ?? null;
+  return localJaVoices(voices)[0] ?? null;
+}
+
+/** 保存する印(名前と lang) */
+export function voiceKey(v) { return `${v?.name ?? ''}|${v?.lang ?? ''}`; }
+export function parseSaved(raw) {
+  try { const o = typeof raw === 'string' ? JSON.parse(raw) : raw; return o && typeof o.name === 'string' && o.name && typeof o.lang === 'string' ? { name: o.name, lang: o.lang } : null; } catch { return null; }
+}
+
+export const VOICE_NOTES = {
+  loading: '声の一覧を読み込んでいます…',
+  none: 'この PC の中の日本語の声が見つかりません。ブラウザの声では読み上げません(文を外へ送らないため)。VOICEVOX を使うと読み上げられます',
+  missing: '選んだ声がこのブラウザに無いため、ふだんの声で読み上げています',
+  ok: '',
+};
+
+/**
+ * 使う声を決める。
+ * voices: getVoices() の結果。loaded: 一覧の読み込みが終わった(または待ちの上限に来た)か。saved: 保存した { name, lang } か null。
+ * status: loading(空で、まだ待てる)/ none(読み込み後も使える声が無い)/ missing(選んだ声が無く、ふだんの声に替えた)/ ok
+ */
+export function resolveVoice(voices, saved, loaded = true) {
+  const list = localJaVoices(voices);
+  if (!list.length) return { status: loaded || (Array.isArray(voices) && voices.length) ? 'none' : 'loading', voice: null, list };
+  const want = parseSaved(saved);
+  if (!want) return { status: 'ok', voice: list[0], list };
+  const hit = list.find((v) => v.name === want.name && v.lang === want.lang);
+  return hit ? { status: 'ok', voice: hit, list } : { status: 'missing', voice: list[0], list };
+}
+
+/**
+ * 声の一覧が読み込まれるのを待つ(voiceschanged か、上限の時間まで)。getVoices が空なら待つ。
+ * ss は speechSynthesis 互換(getVoices・addEventListener・removeEventListener)。timers は { setTimeout, clearTimeout }。
+ */
+export function waitVoices(ss, { timeoutMs = 3000, timers = { setTimeout, clearTimeout } } = {}) {
+  return new Promise((resolve) => {
+    const get = () => { try { return Array.from(ss?.getVoices?.() ?? []); } catch { return []; } };
+    const first = get();
+    if (first.length || !ss?.addEventListener) return resolve({ voices: first, loaded: first.length > 0 });
+    let t = null;
+    const fin = (loaded) => { try { ss.removeEventListener('voiceschanged', on); } catch { /* 無視 */ } if (t !== null) timers.clearTimeout(t); resolve({ voices: get(), loaded }); };
+    const on = () => { if (get().length) fin(true); };
+    ss.addEventListener('voiceschanged', on);
+    t = timers.setTimeout(() => fin(false), timeoutMs);
+  });
 }

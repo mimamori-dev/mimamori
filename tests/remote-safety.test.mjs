@@ -52,7 +52,7 @@ test('遠隔の指示には source=remote が付き、PC の指示には付か�
 test('待ち受けスクリプト: 遠隔の指示は見出しに(遠隔・スマホ)が付く', async () => {
   await withRemote({}, async (s, rp) => {
     const script = path.join(here, '..', 'tools', 'wait-instruction.mjs');
-    const p = spawn(process.execPath, [script], { env: { ...process.env, OFFICE_PORT: String(s.port), OFFICE_WAIT_SEC: '0.2', OFFICE_RETRY_MS: '50' }, stdio: ['ignore', 'pipe', 'ignore'] });
+    const p = spawn(process.execPath, [script], { env: { ...process.env, OFFICE_PORT: String(s.port), OFFICE_WAIT_SEC: '0.2', OFFICE_RETRY_MS: '50', OFFICE_WAIT_SEEN_FILE: path.join(dir, 'seen-remote.json') }, stdio: ['ignore', 'pipe', 'ignore'] });
     let out = '';
     p.stdout.on('data', (c) => { out += c; });
     const done = new Promise((r) => p.on('close', r));

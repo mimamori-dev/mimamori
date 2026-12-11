@@ -127,12 +127,11 @@ test('POST /instruction: Host・Origin・Sec-Fetch-Site・型・サイズ・文�
   });
 });
 
-test('キューは最大10件で、11件目は 429。取り出すと空きができる', async () => {
+test('キューは先入れ先出し(あふれの扱いは inbox-persist.test.mjs)', async () => {
   await withServer(async (s) => {
     for (let i = 0; i < 10; i++) assert.equal((await postI(s, `指示${i}`)).status, 202);
-    assert.equal((await postI(s, 'あふれ')).status, 429);
-    assert.equal(JSON.parse((await next(s)).text).text, '指示0'); // 先入れ先出し
-    assert.equal((await postI(s, '空いた')).status, 202);
+    assert.equal(JSON.parse((await next(s)).text).text, '指示0');
+    assert.equal(JSON.parse((await next(s)).text).text, '指示1');
   });
 });
 
@@ -286,7 +285,7 @@ test('サーバー停止で待機中の接続が閉じ、close が返る', async
 
 const script = path.join(here, '..', 'tools', 'wait-instruction.mjs');
 const runScript = (port, env = {}) => {
-  const p = spawn(process.execPath, [script], { env: { ...process.env, OFFICE_PORT: String(port), OFFICE_WAIT_SEC: '0.2', OFFICE_RETRY_MS: '50', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(process.execPath, [script], { env: { ...process.env, OFFICE_PORT: String(port), OFFICE_WAIT_SEC: '0.2', OFFICE_RETRY_MS: '50', OFFICE_WAIT_SEEN_FILE: path.join(dir, `seen-${port}.json`), ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   let err = '';
   p.stdout.on('data', (c) => { out += c; });

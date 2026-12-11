@@ -95,10 +95,9 @@ test('100字に切り詰め・改行は空白。10件を超えたら古い done 
   });
 });
 
-test('キュー満杯(10件 queued)でも inbox.pending と一致し、取り出しで進む', async () => {
+test('一覧の上限(10件 queued)でも inbox.pending と一致し、取り出しで進む', async () => {
   await withServer(async (s) => {
     for (let i = 0; i < 10; i++) await postI(s, `q${i}`);
-    assert.equal((await postI(s, 'あふれ')).status, 429);
     let sn = await snapOf(s);
     assert.equal(sn.instructions.length, 10);
     assert.equal(sn.inbox.pending, 10);

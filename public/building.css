@@ -156,6 +156,12 @@ body.view-floor .rc-demo { top: var(--bar-h); }
 .win.on .chr { display: block; animation: typing 0.9s ease-in-out infinite alternate; }
 .win:nth-child(2n) .chr { animation-delay: -0.35s; animation-duration: 1.1s; }
 .win:nth-child(3n) .chr { animation-delay: -0.6s; }
+/* 両手を交互に素早く動かしてキーボードを打つ(窓が点いている間だけ。transform だけなので軽い) */
+.chr-hand { fill: #ffdcc2; stroke: #d9a98c; stroke-width: 0.6; display: none; }
+.win.on .chr-hand { display: block; animation: hand-tap 0.22s ease-in-out infinite alternate; }
+.win.on .chr-hand-r { animation-delay: -0.11s; }
+.win:nth-child(2n) .chr-hand { animation-duration: 0.26s; }
+@keyframes hand-tap { from { transform: translateY(0); } to { transform: translateY(-3px); } }
 @keyframes typing { from { transform: translateY(0); } to { transform: translateY(-2.5%); } }
 .chr-body { fill: var(--shirt, #6fb3e0); }
 .chr-head { fill: #ffdcc2; }
@@ -250,7 +256,7 @@ body.view-floor .rc-demo { top: var(--bar-h); }
 /* 裏のタブでは CSS アニメーションも止める(描画は app.js が止める) */
 .tab-hidden *, .tab-hidden *::before, .tab-hidden *::after { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) {
-  .floor[class*="al-"], .floor[class*="al-"] .fl-bell, .floor[class*="al-"] .fl-bubble, .sky-stars2, .rg-lamp, .win.on .chr { animation: none; }
+  .floor[class*="al-"], .floor[class*="al-"] .fl-bell, .floor[class*="al-"] .fl-bubble, .sky-stars2, .rg-lamp, .win.on .chr, .win.on .chr-hand { animation: none; }
   .building-view, .lift, .lift-door { transition: none; }
 }
 

@@ -1,3 +1,6 @@
+import { reviewList, splitReviews } from './exchange-view.js';
+import { reviewBadges } from './review-ui.js';
+import { isOutsideClick, escAction, rejectedLabel } from './sns-ui.js';
 // (mountPanels: フロアに入るたびに呼び、戻り値なしで scope.dispose() が全部片付ける)
 // 成果物ボードと部長の発言パネル。floor.js が張るフロアのストリーム(window の mimamori:snapshot)を読むだけ(読み取りのみ)。
 // 文字はすべて textContent で入れる(HTMLとして解釈しない)。パスは扱わない(題・ファイル名・一言だけ)。
@@ -62,7 +65,16 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
   const snSetOpen = (on) => { sn.hidden = !on || mobileMq.matches; snBtn.setAttribute('aria-expanded', String(!sn.hidden)); };
   snBtn.addEventListener('click', () => { if (!mobileMq.matches) snSetOpen(sn.hidden); });
   snClose.addEventListener('click', () => { snSetOpen(false); snBtn.focus(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sn.hidden) { snSetOpen(false); snBtn.focus(); } });
+  // Esc: 差し戻しの入力欄の中なら入力欄だけ閉じる(入力中の文字を守る)。そうでなければ欄を閉じる(下の rjCloseByEsc は後で定義)
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const inForm = !!(e.target && e.target.closest && e.target.closest('.pn-rj'));
+    const act = escAction({ drawerOpen: !sn.hidden, inRejectForm: inForm });
+    if (act === 'form') { if (!sn.hidden && sn.contains(e.target)) { e.preventDefault(); rjCloseByEsc(e.target); } }
+    else if (act === 'drawer') { snSetOpen(false); snBtn.focus(); }
+  });
+  // 欄の外を押したら閉じる(フォーカスは動かさない。押した先の操作を邪魔しない)
+  document.addEventListener('pointerdown', (e) => { if (!sn.hidden && isOutsideClick(e.target, [sn, snBtn])) snSetOpen(false); });
   const snBadge = (n) => { snBtnN.textContent = String(n); snBtn.classList.toggle('has', n > 0); snBtn.setAttribute('aria-label', `SNS用 未投稿${n}件`); };
   feed.insertBefore(snBtn, feed.firstChild); // 右の通知欄の上端(入力欄・3Dの右下には置かない)
   document.body.append(sn);
@@ -104,7 +116,28 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
     }) : [el('li', 'pn-empty', 'まだ見積もりはありません')]));
   }
 
-  mount.append(dv, es_, tk);
+  // ---------- 動画の採点(成果物に結べない採点は、成果物の欄の下に「採点」として出す。評価ファイルに review が無ければ何も出さない) ----------
+  const rvSec = el('section', 'pn-sec pn-rv');
+  rvSec.setAttribute('aria-label', '採点');
+  rvSec.hidden = true;
+  let rvById = new Map();
+  let rvSig = '';
+  const openReview = (rv) => window.dispatchEvent(new CustomEvent('mimamori:review-click', { detail: { i: rv.i } }));
+  function renderReviews() {
+    const list = reviewList(snap?.evaluations);
+    const delivs = Array.isArray(snap?.deliverables) && !mobileMq.matches ? snap.deliverables : [];
+    const { byId, loose } = splitReviews(list, delivs);
+    rvById = byId;
+    const sig = `${JSON.stringify(list)}|${loose.length}`;
+    if (sig === rvSig) return;
+    rvSig = sig;
+    rvSec.hidden = !loose.length;
+    if (!loose.length) { rvSec.replaceChildren(); return; }
+    const ul = el('ul', 'pn-rv-list');
+    for (const rv of loose) { const li = el('li', 'pn-rv-item'); li.append(reviewBadges(document, rv, { title: rv.own ? rv.title : `採点 ${rv.i + 1}`, onOpen: openReview })); ul.append(li); }
+    rvSec.replaceChildren(el('h2', 'pn-h', '採点'), ul);
+  }
+  mount.append(dv, rvSec, es_, tk);
 
   let snap = null;
   let dvSig = '';
@@ -143,6 +176,13 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
     n.count.textContent = `${len}/${RJ_MAX}`;
     n.count.classList.toggle('over', over);
     n.send.disabled = n.ta.disabled || over || busy.has(id);
+  }
+
+  function rjCloseByEsc(ta) {
+    const hit = [...rjNodes.entries()].find(([, n]) => n.ta === ta);
+    if (!hit) return;
+    rjOpen.delete(hit[0]);
+    dvLocal++; dvSig = ''; renderDeliverables();
   }
 
   function rejectForm(d, confirming) {
@@ -224,6 +264,8 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
     if (d.note) tx.append(el('span', 'pn-card-note', d.note));
     top.append(ic, tx);
     li.append(top);
+    const rvd = rvById.get(d.id);
+    if (rvd) li.append(reviewBadges(document, rvd, { onOpen: openReview }));
     if (d.sns && d.postText) li.append(snsText(d));
     const row = el('div', 'pn-card-act');
     if (approving || rejecting) {
@@ -239,7 +281,7 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
       tickUndo(u);
     } else {
       if (st === 'approved') row.append(el('span', 'pn-ok', '承認済み'));
-      else if (st === 'rejected') row.append(el('span', 'pn-ng', d.rejectedHasComment ? '差し戻し済み(コメントあり)' : '差し戻し済み'));
+      else if (st === 'rejected') row.append(el('span', 'pn-ng', rejectedLabel(d)));
       else if (st === 'opened') row.append(el('span', 'pn-ok', '確認中(開きました)'));
       const o = el('button', `pn-btn ${final ? 'ghost' : 'main'}`, '開く');
       o.type = 'button';
@@ -262,6 +304,14 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
         r.setAttribute('aria-expanded', String(rjOpen.has(d.id)));
         r.addEventListener('click', () => { if (rjOpen.has(d.id)) rjOpen.delete(d.id); else rjOpen.add(d.id); dvLocal++; dvSig = ''; renderDeliverables(); });
         row.append(a, r);
+        if (d.sns) {
+          // 却下: コメント無しで1回で下げる(SNS の下書きを使わないとき)。送ったあとの「取り消す」の猶予は差し戻しと同じ
+          const ng = el('button', 'pn-btn ghost reject', '却下');
+          ng.type = 'button';
+          ng.title = 'この投稿案を使わないことにします(コメントなし。送ったあと数秒は取り消せます)';
+          ng.addEventListener('click', () => { rjOpen.delete(d.id); post('/deliverable-reject', { id: d.id }, d.id); });
+          row.append(ng);
+        }
       }
       if (st === 'rejected') {
         // 差し戻し済みは履歴から消せる(既存の dismiss 経路。猶予つき)
@@ -303,6 +353,7 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
   }
 
   function renderDeliverables() {
+    renderReviews();
     if (!snap || (!Array.isArray(snap.deliverables) && !Number.isFinite(snap.deliverableCount))) { dv.hidden = true; snBtn.hidden = true; snSetOpen(false); return; }
     snBtn.hidden = false;
     snBadge((snap.snsCounts ?? { pending: 0 }).pending);
@@ -329,7 +380,7 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
     const snsAll = all.filter((d) => d.sns);
     const snsNg = snsAll.filter((d) => d.status === 'rejected' && !d.posted);
     const snsItems = snsAll.filter((d) => !snsNg.includes(d)).sort((a, b) => (a.posted === b.posted ? b.createdAt - a.createdAt : a.posted ? 1 : -1)); // 未投稿を上、新しい順
-    const sig = `${JSON.stringify(all)}|${snap.snsError ?? ''}|${dvLocal}|${[...rjOpen].join(',')}`;
+    const sig = `${JSON.stringify(all)}|${snap.snsError ?? ''}|${dvLocal}|${[...rjOpen].join(',')}|${JSON.stringify(snap.evaluations?.reviews ?? null)}`;
     if (sig === dvSig) return;
     dvSig = sig;
     const act = items.filter((d) => ACTIVE.has(d.status));

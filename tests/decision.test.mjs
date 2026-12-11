@@ -199,7 +199,7 @@ test('遠隔(スマホ)は /decision /answer /answer-cancel が常に 403、snap
 
 function runTool(script, port, stdin, args = [], env = {}) {
   return new Promise((resolve) => {
-    const p = spawn(process.execPath, [path.join(here, '..', 'tools', script), ...args], { env: { ...process.env, OFFICE_PORT: String(port), OFFICE_WAIT_SEC: '1', OFFICE_RETRY_MS: '50', ...env }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const p = spawn(process.execPath, [path.join(here, '..', 'tools', script), ...args], { env: { ...process.env, OFFICE_PORT: String(port), OFFICE_WAIT_SEC: '1', OFFICE_RETRY_MS: '50', OFFICE_WAIT_SEEN_FILE: path.join(dir, `seen-${port}.json`), ...env }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let out = '';
     let err = '';
     p.stdout.on('data', (d) => { out += d; });

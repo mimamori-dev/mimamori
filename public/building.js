@@ -237,6 +237,8 @@ function charSvg(i) {
     sv('ellipse', { class: 'chr-cheek', cx: 27.4, cy: 27, rx: 2.2, ry: 1.3 }),
     sv('path', { class: 'chr-mouth', d: 'M17 28.2 Q20 31.4 23 28.2' }),
     sv('rect', { class: 'chr-pc', x: 11.5, y: 42, width: 17, height: 10, rx: 1.4 }),
+    sv('circle', { class: 'chr-hand chr-hand-l', cx: 15.5, cy: 46, r: 2.6 }),
+    sv('circle', { class: 'chr-hand chr-hand-r', cx: 24.5, cy: 46, r: 2.6 }),
   );
   return s;
 }

@@ -209,3 +209,69 @@ test('全角のスラッシュ・チルダを含む名前は NFKC 後も弾き�
   assert.notEqual(na, nb);
   assert.ok([na, nb].some((n) => /^設計 \(2\)$/.test(n)));
 });
+
+// ---- 0.3.5 段1-F: 4プロジェクトが別々の階に出る ----
+const mkWithDemo = (demoRoot, dataDir) => {
+  const registry = new Map([['demo', { id: 'demo', name: 'demo', color: '', root: demoRoot, roster: structuredClone(base) }]]);
+  const reg = createFloorRegistry({ registry, allowedRoot, baseRoster: base, makeFloor: (info) => ({ info }), strict: true, dataDir, isSafeFolderLabel: () => true });
+  reg.init();
+  return { registry, reg };
+};
+const names4 = ['p-one', 'p-two', 'p-three', 'p-four'];
+
+test('demo の根が4つ目のプロジェクトの根と同じでも、4つとも別々の階に出る', () => {
+  const roots = names4.map(mkProj);
+  const { reg } = mkWithDemo(roots[3]);
+  assert.equal(reg.visible().length, 0, 'demo は動くまで出ない');
+  for (const r of roots) reg.resolveFloor({ cwd: r, transcriptPath: tpath(r) });
+  assert.equal(reg.visible().length, 4);
+  assert.equal(new Set(reg.visible().map((f) => reg.nameOf(f.info.id))).size, 4);
+  assert.equal(reg.folderNameOf(reg.resolveFloor({ cwd: roots[3] }).floor.info.id), 'p-four');
+});
+
+test('demo の根が親フォルダでも、中の別プロジェクトは demo に合流せず別の階になる', () => {
+  const parent = path.join(tmp, 'parent-of-all');
+  const roots = names4.map((n) => { const d = path.join(parent, n); fs.mkdirSync(path.join(d, '.git'), { recursive: true }); return d; });
+  fs.mkdirSync(path.join(parent, '.git'), { recursive: true });
+  const { reg } = mkWithDemo(parent);
+  for (const r of roots) reg.resolveFloor({ cwd: r, transcriptPath: tpath(r) });
+  assert.equal(reg.visible().length, 4);
+  assert.ok(!reg.visible().some((f) => f.info.id === 'demo'));
+});
+
+test('番号が重なった古い登録ファイルを読んでも階数は減らず、順を替えても同じ番号とフロア名になる', () => {
+  const dataDir = path.join(tmp, 'data-dup');
+  const roots = names4.map(mkProj);
+  const result = (order) => {
+    const { reg } = mkWithDemo(roots[3], dataDir);
+    for (const i of order) reg.resolveFloor({ cwd: roots[i], transcriptPath: tpath(roots[i]) });
+    return roots.map((r) => reg.nameOf(reg.resolveFloor({ cwd: r }).floor.info.id));
+  };
+  // 最初の起動で登録され、その後に番号が重なった古いファイルへ書き換えたことにする
+  const first = result([0, 1, 2, 3]);
+  const dir = path.join(dataDir, 'floors');
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
+  for (const f of files.slice(0, 2)) fs.writeFileSync(path.join(dir, f), JSON.stringify({ no: 2, name: null }));
+  for (const f of files.slice(2, 4)) fs.writeFileSync(path.join(dir, f), JSON.stringify({ no: 3, name: null, color: null }));
+  const reordered = result([3, 2, 1, 0]);
+  assert.equal(new Set(reordered).size, 4, '番号の重なりで同じ名前の階ができない');
+  const { reg } = mkWithDemo(roots[3], dataDir);
+  for (const r of roots) reg.resolveFloor({ cwd: r });
+  assert.equal(reg.visible().length, 4);
+  assert.deepEqual(result([1, 0, 3, 2]), reordered, '振り直した番号は保存され、順を替えても変わらない');
+  assert.equal(first.length, 4);
+});
+
+test('親フォルダ名の除外: 同期サービス・標準フォルダは使わず、普通の名前は使う', () => {
+  const parents = ['Dropbox', 'Dropbox (Personal)', 'Google Drive', 'GoogleDrive', 'iCloud Drive', 'iCloudDrive', 'OneDrive - 会社', 'Documents', 'Desktop', 'デスクトップ'];
+  const names = (pa, pb) => {
+    const { reg } = mk({ strict: true, isSafeFolderLabel: () => true });
+    const a = path.join(tmp, 'ex', pa, 'ap'); const b = path.join(tmp, 'ex2', pb, 'ap');
+    for (const d of [a, b]) fs.mkdirSync(path.join(d, '.git'), { recursive: true });
+    const fa = reg.resolveFloor({ cwd: a }).floor; const fb = reg.resolveFloor({ cwd: b }).floor;
+    return [reg.ownNameOf(fa.info.id), reg.ownNameOf(fb.info.id)];
+  };
+  for (const p of parents) { const [x] = names(p, 'other'); assert.ok(!x.includes(p), `${p} は親フォルダ名に使わない: ${x}`); }
+  const [y] = names('documents-ab', 'other');
+  assert.ok(y.includes('documents-ab'), `似た名前の普通のフォルダは誤って除外しない: ${y}`);
+});

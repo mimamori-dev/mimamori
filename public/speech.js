@@ -2,7 +2,7 @@
 // ONにしたあとに画面へ新しく出た発言だけを、順番待ち(最大3件)で読む。声は VOICEVOX(あれば)→ブラウザの PC の中の日本語の声→無音の順。
 // すべての失敗は握りつぶし、画面は壊さない。スマホ(遠隔)は VOICEVOX の中継を使わず、ブラウザの音声合成だけ。
 import { speechText } from './speech-text.js';
-import { pickLocalJaVoice } from './speech-voice.js';
+import { resolveVoice, waitVoices, voiceKey, parseSaved, VOICE_NOTES } from './speech-voice.js';
 // 読み上げの直前にも伏せ字をかける(サーバーの出口で伏せ済みだが、読み上げは声に出るので二重に守る)。サーバーと同じ実装を配信している
 import { redactText, clipRedacted } from '/shared/redact.mjs';
 
@@ -23,6 +23,7 @@ if (sw) {
 
   const KEY_ON = 'mimamori.tts.on';
   const KEY_SPK = 'mimamori.tts.speaker';
+  const KEY_BV = 'mimamori.tts.bvoice'; // ブラウザの声(名前と lang)。保存先はこのブラウザだけ
   const DEFAULT_SPEAKER = 11; // 玄野武宏
   const NAMES = { 11: '玄野武宏' };
   const QUEUE_MAX = 3;
@@ -117,35 +118,67 @@ if (sw) {
     } catch { return false; } finally { URL.revokeObjectURL(url); }
   }
 
-  let noVoiceNoted = false;
-  function noteNoLocalVoice() {
-    if (noVoiceNoted) return;
-    noVoiceNoted = true;
-    const msg = 'PC の中の日本語の声が見つからないため、ブラウザの声では読み上げません(文を外へ送らないため)。VOICEVOX を使うと読み上げられます';
-    sw.title = msg;
-    try { console.info(`[mimamori] ${msg}`); } catch { /* 無視 */ }
+  // ---- ブラウザの声(PC の中の日本語の声だけ。選んだ声が無ければ黙って替えず、設定の欄に出す) ----
+  const bvSel = document.getElementById('tts-bvoice');
+  const bvNote = document.getElementById('tts-bvoice-note');
+  let bvLoaded = false; // 一覧の読み込みが終わった(または待ちの上限に来た)
+  const savedVoice = () => parseSaved(lsGet(KEY_BV));
+  const speechSS = () => { try { return window.speechSynthesis ?? null; } catch { return null; } };
+  function paintBrowserVoices() {
+    const ss = speechSS();
+    const r = resolveVoice(ss ? Array.from(ss.getVoices?.() ?? []) : [], savedVoice(), bvLoaded);
+    if (bvSel) {
+      const want = savedVoice();
+      const opts = [new Option('ふだんの声(自動)', '')];
+      for (const v of r.list) opts.push(new Option(`${v.name}(${v.lang})`, voiceKey(v)));
+      bvSel.replaceChildren(...opts);
+      bvSel.disabled = !r.list.length;
+      bvSel.value = want && r.status === 'ok' ? voiceKey(want) : '';
+    }
+    if (bvNote) bvNote.textContent = VOICE_NOTES[r.status] ?? '';
+    if (r.status === 'none' || r.status === 'missing') { sw.title = VOICE_NOTES[r.status]; }
+    return r;
   }
+  async function loadBrowserVoices() {
+    const ss = speechSS();
+    if (!ss) { bvLoaded = true; paintBrowserVoices(); return; }
+    paintBrowserVoices();
+    await waitVoices(ss, { timeoutMs: 3000, timers: { setTimeout, clearTimeout: (id) => clearTimeout(id) } });
+    bvLoaded = true; // 待ちの上限に来ても、この先は「無い」と扱う
+    paintBrowserVoices();
+  }
+  if (bvSel) bvSel.addEventListener('change', () => {
+    if (bvSel.value) { const [name, lang] = bvSel.value.split('|'); lsSet(KEY_BV, JSON.stringify({ name, lang })); } else { try { localStorage.removeItem(KEY_BV); } catch { /* 無視 */ } }
+    paintBrowserVoices();
+  });
+  // 声の一覧は読み込みが遅れることがある(最初の getVoices が空)。届いたら一覧を作り直す
+  { const ss = speechSS(); if (ss?.addEventListener) { const f = () => paintBrowserVoices(); ss.addEventListener('voiceschanged', f); scope.onDispose(() => { try { ss.removeEventListener('voiceschanged', f); } catch { /* 無視 */ } }); } }
+  loadBrowserVoices();
 
-  function viaBrowser(text, my) {
-    return new Promise((resolve) => {
-      try {
-        const ss = window.speechSynthesis;
-        if (!ss || typeof SpeechSynthesisUtterance === 'undefined') return resolve(false);
-        // PC の中の日本語の声が無いときは読まない(ネットワーク型の声は文が外へ送られうる)
-        const v = pickLocalJaVoice(Array.from(ss.getVoices?.() ?? []));
-        if (!v) { noteNoLocalVoice(); return resolve(false); }
+  async function viaBrowser(text, my) {
+    try {
+      const ss = speechSS();
+      if (!ss || typeof SpeechSynthesisUtterance === 'undefined') return false;
+      // 一覧の読み込み前に読み上げない(最初の getVoices は空のことがある)。待つのは上限つき
+      if (!bvLoaded) await waitVoices(ss, { timeoutMs: 3000, timers: { setTimeout, clearTimeout: (id) => clearTimeout(id) } });
+      bvLoaded = true;
+      const r = paintBrowserVoices();
+      if (!r.voice) return false; // PC の中の日本語の声が無いときは読まない(ネットワーク型の声は文が外へ送られうる)
+      if (my !== epoch) return true;
+      return await new Promise((resolve) => {
         const u = new SpeechSynthesisUtterance(text);
-        u.lang = 'ja-JP';
-        u.voice = v;
+        u.lang = r.voice.lang || 'ja-JP';
+        u.voice = r.voice;
         let done = false;
         const fin = (ok) => { if (!done) { done = true; resolve(ok); } };
+        u.onstart = () => { try { window.__mimamoriLastUtterance = { voice: u.voice?.name ?? null, lang: u.lang, started: true }; } catch { /* 無視 */ } };
         u.onend = () => fin(true);
-        u.onerror = () => fin(false);
-        if (my !== epoch) return resolve(true);
+        u.onerror = (e) => { try { window.__mimamoriLastUtterance = { voice: u.voice?.name ?? null, lang: u.lang, started: false, error: e?.error ?? 'error' }; } catch { /* 無視 */ } fin(false); };
+        try { window.__mimamoriLastUtterance = { voice: u.voice?.name ?? null, lang: u.lang, started: false, queued: true }; } catch { /* 無視 */ }
         ss.speak(u);
         setTimeout(() => fin(true), 60_000); // 終わりの通知が来ない環境でも詰まらせない
-      } catch { resolve(false); }
-    });
+      });
+    } catch { return false; }
   }
 
   async function pump() {

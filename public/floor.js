@@ -8,6 +8,8 @@ import { mountAttention } from './attention.js';
 import { mountApprove } from './approve.js';
 import { mountSpeech } from './speech.js';
 import { mountMobile } from './mobile.js';
+import { mountExchange } from './exchange.js';
+import { mountRemote } from './remote-ui.js';
 
 // フロアの画面の骨組み(固定の文字だけ。サーバーの値は入れない)
 const FLOOR_HTML = `
@@ -63,6 +65,10 @@ const FLOOR_HTML = `
       </div>
       <p id="tts-voice-now" class="note tts-now" role="status"></p>
       <p id="tts-try-note" class="note" role="status"></p>
+      <label for="tts-bvoice">ブラウザの声(この PC の中の日本語の声だけ。VOICEVOX が使えないときに読み上げます)</label>
+      <select id="tts-bvoice" disabled><option value="">声の一覧を読み込んでいます…</option></select>
+      <p id="tts-bvoice-note" class="note" role="status"></p>
+      <p class="note">選んだ声は、このブラウザだけに保存されます(別のブラウザでは選び直しが必要です)</p>
       <label for="tts-speaker">話者ID(上の選択と連動。番号で指定したいとき)</label>
       <input id="tts-speaker" type="number" min="0" max="9999" step="1" value="11" inputmode="numeric">
       <p class="note">VOICEVOX が起動していれば使い、無ければブラウザの音声で読みます</p>
@@ -82,12 +88,7 @@ const FLOOR_HTML = `
     <p class="note">API料金に直した目安。定額プランの実際の請求額ではありません</p>
     <p id="st-unpriced" class="warn" hidden>一部単価未登録</p>
   </div>
-  <details id="phone" hidden>
-    <summary>スマホで見る</summary>
-    <p id="phone-off" class="note" hidden>スマホ用の遠隔は無効です。環境変数 OFFICE_REMOTE=1 で有効にできます(Tailscale が必要)</p>
-    <img id="qr" alt="スマホ用QRコード" width="150" height="150">
-    <p id="phone-on" class="note">スマホの Tailscale をオンにして、カメラで読み取ります。合言葉入りなので、このQRや画面を人に見せないでください</p>
-  </details>
+  <div id="phone" class="phone" hidden></div>
 </section>
 
 <section id="instr" class="panel" aria-label="社長の指示">
@@ -208,7 +209,7 @@ function ensureStyles() {
 const typing = (t) => t instanceof Element && (t.closest('input, textarea, select, [contenteditable="true"]') != null);
 function escBack(e, onBack) {
   if (e.key !== 'Escape' || e.defaultPrevented || typing(e.target)) return;
-  if (document.querySelector('#cmd:not([hidden]), #sns-drawer:not([hidden]), #ex-picker:not([hidden])')) return;
+  if (document.querySelector('#cmd:not([hidden]), #sns-drawer:not([hidden]), #ex-picker:not([hidden]), #xp:not([hidden])')) return;
   onBack();
 }
 
@@ -242,6 +243,8 @@ export function mountFloor(container, key, { onBack = () => {}, name = '' } = {}
     mountApprove(scope);
     mountSpeech(scope);
     mountMobile(scope, { lite });
+    mountExchange(scope);
+    mountRemote(scope);
     disposeOffice = startOffice(container, { key, name, lite });
   } catch (err) {
     unmountFloor();

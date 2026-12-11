@@ -27,6 +27,7 @@ function render(sn) {
     const li = document.createElement('li');
     const s = ST[m.status] ? m.status : 'idle';
     li.className = `m-row s-${s}`;
+    li.dataset.seat = m.seat; li.tabIndex = 0; li.setAttribute('role', 'button'); li.title = '押すと、やりとりの履歴と評価が見られます';
     const head = document.createElement('div'); head.className = 'm-head';
     const dot = document.createElement('i'); dot.className = 'm-dot';
     const nm = document.createElement('b'); nm.textContent = safe(m.nickname || m.name);

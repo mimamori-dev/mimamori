@@ -130,8 +130,8 @@ test('読み上げ: Mac・Linux のパスと、伏せ字後の ~/ のパスは�
 
 test('画面: QR は「スマホで見る」を開いている間だけ描く。フォルダ選択の絶対パスは伏せて表示する', () => {
   const src = fs.readFileSync(new URL('../public/office.js', import.meta.url), 'utf8');
-  assert.ok(!/\$\('#qr'\)\.src = /.test(src), 'QR を起動時に描いている');
-  assert.ok(/phone\.addEventListener\('toggle'/.test(src));
+  const rui = fs.readFileSync(new URL('../public/remote-ui.js', import.meta.url), 'utf8');
+  assert.ok(/SHOW_MS = 60_000/.test(rui) && /clearSecret/.test(rui), 'QR と URL は60秒で消す');
   assert.ok(/#ex-pk-path'\)\.textContent = pkPath \? redactPaths\(pkPath\)/.test(src));
   assert.ok(/b\.title = redactPaths\(pl\.path\)/.test(src));
 });

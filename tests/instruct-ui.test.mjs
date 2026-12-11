@@ -34,17 +34,15 @@ test('画面: スマホ幅の指示欄は16px以上・44px以上の送るボタ�
   assert.ok(html.includes('スマホの音声は未対応(キーボードのマイクを使ってください)'));
 });
 
-test('画面: 遠隔が無効(/remote-info が 200 で enabled:false。古い 404 も同じ)なら、PC の画面で OFFICE_REMOTE=1 の案内を出す', () => {
-  const js = read('office.js'), html = markup(), css = read('style.css');
-  assert.ok(js.includes('r.status === 404'));
-  assert.ok(js.includes("$('#phone-off').hidden = false"));
-  assert.match(html, /id="phone-off"[^>]*hidden>[^<]*環境変数 OFFICE_REMOTE=1 で有効にできます/);
-  assert.ok(css.includes('#phone [hidden] { display: none; }'));
+test('画面: 遠隔のボタンは remote-ui.js が出す(旧 /remote-info の案内は廃止)。無効でも案内の div は空で、snapshot の remote で出し分ける', () => {
+  const js = read('remote-ui.js'), css = read('style.css');
+  assert.ok(js.includes("fetch(path, { method: 'POST' })"));
+  assert.ok(css.includes("#phone [hidden] { display: none !important; }"));
 });
 
 test('画面: 待ち受け停止中は、指示は溜まって消えない旨を補足する', () => {
   const js = read('office.js'), css = read('style.css');
-  assert.ok(js.includes('部長は今、指示を受け付けていません'));
+  assert.ok(js.includes('listenText(ibInfo)'));
   assert.ok(js.includes('部長が待ち受けを再開するまで、送った指示は溜まります(消えません)'));
   assert.ok(css.includes('.ib-status .ib-keep'));
 });

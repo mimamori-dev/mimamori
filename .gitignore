@@ -10,3 +10,5 @@ Thumbs.db
 remote.json
 ci-artifacts/
 .internal/
+.mimamori/
+docs/handoff/

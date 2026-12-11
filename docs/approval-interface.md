@@ -14,4 +14,4 @@
 - `/approve-confirm {id, word?}` confirm→grace(5秒後に approved)。critical は `word` が `confirmWord` と一致しないと 400 `{error:"word"}`。事前審査に不合格(ok:false)があると 422。204。
 - `/approve-cancel {id}` grace・card・confirm・approved のどれでも取り消し・拒否(→rejected)。204。
 - 共通: 404 該当なし / 409 その段階では不可。
-- 403 になる条件(承認として数えない): 遠隔(スマホ)、Origin が自分のオリジンでない、`Sec-Fetch-Site: same-origin` が無い、Cookie `office_local` が無い(GET / で自動で渡る。fetch は同一オリジンなら自動で付く)。
+- 403 になる条件(承認として数えない): 遠隔(スマホ)、Origin が自分のオリジンでない、`Sec-Fetch-Site: same-origin` が無い、Cookie `office_local` が無い(GET / で自動で渡る。fetch は同一オリジンなら自動で付く)。Cookie は補助の確認で、守りの中心は Host と Origin の検査と、承認の口が PC 側(127.0.0.1)にしか無いことです。
