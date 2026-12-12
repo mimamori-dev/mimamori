@@ -11,6 +11,8 @@ const roster = JSON.parse(readFileSync(new URL('../roster.json', import.meta.url
 let t = 1000;
 const ev = (kind, o = {}) => ({ ts: ++t, kind, agentId: null, agentType: null, text: '', transcriptPath: null, agentTranscriptPath: null, ...o });
 const seat = (s, id) => snapshot(s).members.find((m) => m.seat === id);
+// 席が他に空いていない名簿(散らす先が無いときだけ、同じ席に重なる)
+const only = (...ids) => ({ ...roster, members: roster.members.filter((m) => m.type === 'bucho' || ids.includes(m.seat ?? m.type)) });
 const delegate = (type, title = '依頼') => ev('delegate', { text: `${type}に依頼します`, title, targetType: type });
 
 test('seatOfAgent は担当の agentId から今座っている席を返し、不明なら null', async () => {
@@ -36,7 +38,7 @@ test('delegate -> start -> tool で専属席の吹き出しが更新される', 
 });
 
 test('同じ担当を2回依頼しても席は1つで、count が2になる', () => {
-  const s = createState(roster);
+  const s = createState(only('report-writer'));
   applyEvent(s, delegate('report-writer'));
   applyEvent(s, delegate('report-writer'));
   applyEvent(s, ev('subagent_start', { agentId: 'a1', agentType: 'report-writer' }));
@@ -50,7 +52,7 @@ test('同じ担当を2回依頼しても席は1つで、count が2になる', ()
 });
 
 test('同じ席の2人: 片方が完了しても1人動いている間は working、両方完了で count 0', () => {
-  const s = createState(roster);
+  const s = createState(only('implementer'));
   for (const id of ['a1', 'a2']) {
     applyEvent(s, delegate('implementer'));
     applyEvent(s, ev('subagent_start', { agentId: id, agentType: 'implementer' }));
@@ -66,7 +68,7 @@ test('同じ席の2人: 片方が完了しても1人動いている間は workin
 });
 
 test('名簿にない種類はユウくん(万能担当)の席で受け、役割名は万能担当のまま', () => {
-  const s = createState(roster);
+  const s = createState(only('general-purpose'));
   applyEvent(s, delegate('mystery-agent'));
   applyEvent(s, ev('subagent_start', { agentId: 'u1', agentType: 'mystery-agent' }));
   const m = seat(s, 'general-purpose');
@@ -372,7 +374,7 @@ test('各 agent_type が名簿どおりの席に座り、席ごとの nickname�
 });
 
 test('types の複数対応: 同じ席に別の種類が重なっても席は1つで count が増える', () => {
-  const s = createState(roster);
+  const s = createState(only('researcher'));
   applyEvent(s, ev('subagent_start', { agentId: 'r1', agentType: 'Explore' }));
   applyEvent(s, ev('subagent_start', { agentId: 'r2', agentType: 'web-fetch' }));
   const m = seat(s, 'researcher');
@@ -467,13 +469,13 @@ test('snapshot.stats: 出社のべ人数・出社した席・席ごとの完了�
   applyEvent(s, ev('subagent_start', { agentId: 'a2', agentType: 'report-writer' }));
   applyEvent(s, delegate('numbers-checker'));
   let st = snapshot(s).stats;
-  assert.equal(st.arrivals, 2, '同じ席に2人目が重なっても出社は1回');
-  assert.deepEqual([...st.arrivedSeats].sort(), ['numbers-checker', 'report-writer']);
+  assert.equal(st.arrivals, 3, '2人目は同じ部署の空き席に散るので、席ごとに1回');
+  assert.deepEqual([...st.arrivedSeats].sort(), ['numbers-checker', 'report-writer', 'video-producer']);
   applyEvent(s, ev('subagent_done', { agentId: 'a1', agentType: 'report-writer', text: 'できました' }));
   applyEvent(s, ev('subagent_done', { agentId: 'a2', agentType: 'report-writer', text: 'できました' }));
   st = snapshot(s).stats;
-  assert.deepEqual(st.doneBySeat, { 'report-writer': 2 });
-  assert.equal(st.arrivals, 2);
+  assert.deepEqual(st.doneBySeat, { 'report-writer': 1, 'video-producer': 1 });
+  assert.equal(st.arrivals, 3);
 });
 
 test('snapshot.stats: 待機に戻っても出社済みのまま。session_start でリセットされる', () => {

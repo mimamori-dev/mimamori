@@ -45,7 +45,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 指示があれば { id, text, source? }、時間切れ(204)なら 'empty'、接続できない等は null(例外にしない)
 function fetchNext(ack) {
-  const q = ack.length ? `&ack=${ack.map(encodeURIComponent).join(',')}` : '';
+  // ack= は空でも付ける。付けると「確認が来るまで消さない・確認の無い渡し済みは戻す」動きになる(受け取った直後に切れても指示が失われない)
+  const q = `&ack=${ack.map(encodeURIComponent).join(',')}`;
   return new Promise((resolve) => {
     const req = http.get({ host: '127.0.0.1', port, path: `/instruction/next?wait=${waitSec}${q}`, timeout: (waitSec + 10) * 1000 }, (res) => {
       if (res.statusCode !== 200) { const r = res.statusCode === 204 ? 'empty' : null; res.resume(); res.on('end', () => resolve(r)); res.on('error', () => resolve(null)); return; }

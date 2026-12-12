@@ -87,7 +87,8 @@ test('返事が取れないとき(パス無し・存在しない・壊れた行)
 
 test('履歴は担当ごとに最大30件で、古いものから消える', () => {
   const s = createState(roster);
-  for (let i = 1; i <= 35; i++) feed(s, delegateHook({ subagent_type: 'implementer', description: `依頼${i}` }));
+  // 同じ席に毎回座るよう、依頼のたびに部長の終了で席を空ける(同時に重なると空き席へ散るため)
+  for (let i = 1; i <= 35; i++) { feed(s, delegateHook({ subagent_type: 'implementer', description: `依頼${i}` })); feed(s, hookEv({ hook_event_name: 'Stop' }, 1)); }
   const h = hist(s);
   assert.equal(h.length, 30);
   assert.equal(h[0].text, '依頼6');
@@ -129,4 +130,31 @@ test('SubagentStop のイベントに reply と replySource が付き、guard �
   const out = sanitizeEvent(e);
   assert.equal(out.reply, '完了です');
   assert.equal(out.replySource, 'message');
+});
+
+test('本文(history[].body): 自分用の snapshot にだけ先頭600字・伏せ字つきで載り、標準・遠隔には出ない', () => {
+  const secret = 'C:\\Users\\example_user\\secret\\a.txt を見て。' + 'あ'.repeat(800);
+  const s = run({ desc: '依頼', prompt: secret, stop: stopHook({ last_assistant_message: 'k'.repeat(10) + 'い'.repeat(700) }) });
+  const h = hist(s);
+  assert.equal(h.length, 2);
+  assert.ok([...h[0].body].length > 500 && [...h[0].body].length <= 600);
+  assert.ok(!h[0].body.includes('example_user'), '伏せ字を通る');
+  assert.equal([...h[1].body].length, 600);
+  assert.ok([...h[0].text].length <= 40);
+  for (const o of [{ local: false }, { remote: true }]) for (const m of snapshotAny(s, 1000, o).members) assert.ok(!JSON.stringify(m).includes('いいいい'));
+});
+
+// 0.3.5 バッチ3: 本文(history[].body)は自分用だけ行に付き、標準・撮影・スマホでは付かない
+test('historyRows: body は自分用だけ。600字まで', async () => {
+  const { historyRows } = await import('../public/exchange-view.js');
+  const h = [{ t: 1, dir: 'to', text: '依頼', body: 'あ'.repeat(700) }, { t: 2, dir: 'back', text: 'できました' }];
+  const own = historyRows(h, { own: true });
+  assert.equal(own[1].body.length, 600);
+  assert.equal('body' in own[0], false);
+  assert.ok(historyRows(h, { own: false }).every((r) => !('body' in r)));
+});
+test('詳細パネル: 本文ボタンは自分用の行だけ。textContent で入れ伏せ字を通す', async () => {
+  const fs = await import('node:fs');
+  const s = fs.readFileSync(new URL('../public/exchange.js', import.meta.url), 'utf8');
+  assert.match(s, /if \(isOwn && r\.body\)[\s\S]{0,400}safe\(r\.body\)/);
 });

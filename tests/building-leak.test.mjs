@@ -42,11 +42,12 @@ async function readSse(port, p, headers = {}, ms = 250) {
   return buf;
 }
 
+let dataSeq = 0;
 async function setup(fn, opts = {}) {
   const allowedRoot = path.join(tmp, 'claude'); fs.mkdirSync(allowedRoot, { recursive: true });
   const projectsDir = path.join(tmp, 'projects'); fs.mkdirSync(projectsDir, { recursive: true });
   const s = await startTestServer({
-    port: 0, strictFloors: true, allowedRoot, projectsDir, dataDir: path.join(tmp, 'data'), openMinIntervalMs: 0,
+    port: 0, strictFloors: true, allowedRoot, projectsDir, dataDir: path.join(tmp, `data-${dataSeq++}`), openMinIntervalMs: 0, // 保存した階は次の起動で戻るので、テストごとに別の保存先にする
     commands: [{ id: 'git-log', label: '履歴の確認', run: async () => 'abc1234 給与計算を追加 hanako向け SECRETMSG\n9f8e7d6 customer-x の請求書を修正' }],
     ...opts,
   });
@@ -298,11 +299,13 @@ test('遠隔(合言葉を通したスマホ等)の応答には、自分用の表
       assert.ok(sse.includes('event: snapshot'), '別名でフロアを引ける');
       assert.deepEqual(scan({ sse }), [], '別名で引いたフロアも標準の表示だけ');
     }
-    // 指示の送信は、キー・別名・本物のIDのどれで既定以外のフロアを指しても 403
+    // 指示の送信は、画面が付けるキー・別名なら受け付け(RM-05)、本物のIDで既定以外のフロアを指したら 403
     const b0 = safe(out['合言葉だけ building']);
     const postI = (q) => raw(rp, `/instruction${q ? `?${q}` : ''}`, { method: 'POST', headers: { ...J, Cookie: key, Origin: `http://127.0.0.1:${rp}` }, body: JSON.stringify({ text: 'テスト' }) });
     assert.equal((await postI('')).status, 202, '対照: 既定のフロア宛ては受け付ける');
-    for (const q of [`floor=${b0.floors[0].key}`, `project=${remoteIds[0]}`, `project=${encodeURIComponent(realIds[0])}`, `floor=${encodeURIComponent(realIds[0])}`]) {
+    assert.equal((await postI(`floor=${b0.floors[0].key}`)).status, 202, 'キー宛て');
+    assert.equal((await postI(`project=${remoteIds[0]}`)).status, 202, '別名宛て');
+    for (const q of [`project=${encodeURIComponent(realIds[0])}`, `floor=${encodeURIComponent(realIds[0])}`]) {
       assert.equal((await postI(q)).status, 403, q.replace(/=.*/, '=(…)'));
     }
     // 本物のプロジェクトIDでは引けない(無いIDと同じ 404。名前を当てずっぽうに入れて実在を確かめられない)

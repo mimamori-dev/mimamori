@@ -1,13 +1,30 @@
 // ブラウザの声の選び方(ブラウザ・node 両用の純粋関数)。
 // 読み上げる文を提供元のサーバーへ送らないよう、PC の中の声(localService が true)の日本語だけを使う。
 // localService が未定義の環境は、PC の中の声と確かめられないので使わない。インターネットの声は一覧にも出さない。
-const isLocalJa = (v) => !!v && v.localService === true && typeof v.lang === 'string' && /^ja/i.test(v.lang) && typeof v.name === 'string';
+const isJa = (v) => !!v && typeof v.lang === 'string' && /^ja/i.test(v.lang) && typeof v.name === 'string';
+const isLocalJa = (v) => isJa(v) && v.localService === true;
+/** インターネットの声(localService が false と分かっているもの。未定義は含めない) */
+export const isOnlineJa = (v) => isJa(v) && v.localService === false;
 
-/** 設定の一覧に出す声(PC の中の日本語の声だけ。名前順で、同じ名前+lang は1つ) */
-export function localJaVoices(voices) {
+/**
+ * インターネットの声を使ってよいか。本人が確認の文に「はい」と答えて保存した(consent)うえで、自分用の表示(own)のときだけ。
+ * 撮影モード・スマホ(遠隔)は own が false なので、保存があっても使わない。
+ */
+export function onlineAllowed({ consent, own }) { return consent === true && own === true; }
+
+/**
+ * 自分用の画面か。Cookie だけでは、スマホ(遠隔)・撮影モードでも true になりうるので、サーバーが渡した snapshot も見る。
+ * snapshot がまだ無い間は false(安全側)。遠隔(inbox.canSend が false)と、PC 用の本文(talk)を含まない snapshot も false。
+ */
+export function ownScreen({ cookieOwn, snap }) {
+  return cookieOwn === true && !!snap && snap.inbox?.canSend !== false && Array.isArray(snap.talk);
+}
+
+/** 設定の一覧に出す声(既定は PC の中の日本語の声だけ。online が true のときだけ、インターネットの日本語の声も。名前順・同じ名前+lang は1つ) */
+export function localJaVoices(voices, { online = false } = {}) {
   if (!Array.isArray(voices)) return [];
   const seen = new Set();
-  return voices.filter(isLocalJa).filter((v) => { const k = voiceKey(v); if (seen.has(k)) return false; seen.add(k); return true; }).sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+  return voices.filter((v) => isLocalJa(v) || (online && isOnlineJa(v))).filter((v) => { const k = voiceKey(v); if (seen.has(k)) return false; seen.add(k); return true; }).sort((a, b) => a.name.localeCompare(b.name, 'ja'));
 }
 
 export function pickLocalJaVoice(voices) {
@@ -32,13 +49,14 @@ export const VOICE_NOTES = {
  * voices: getVoices() の結果。loaded: 一覧の読み込みが終わった(または待ちの上限に来た)か。saved: 保存した { name, lang } か null。
  * status: loading(空で、まだ待てる)/ none(読み込み後も使える声が無い)/ missing(選んだ声が無く、ふだんの声に替えた)/ ok
  */
-export function resolveVoice(voices, saved, loaded = true) {
-  const list = localJaVoices(voices);
+export function resolveVoice(voices, saved, loaded = true, { online = false } = {}) {
+  const list = localJaVoices(voices, { online });
   if (!list.length) return { status: loaded || (Array.isArray(voices) && voices.length) ? 'none' : 'loading', voice: null, list };
+  const dflt = list.find((v) => v.localService === true) ?? list[0]; // ふだんの声は PC の中の声を先にする
   const want = parseSaved(saved);
-  if (!want) return { status: 'ok', voice: list[0], list };
+  if (!want) return { status: 'ok', voice: dflt, list };
   const hit = list.find((v) => v.name === want.name && v.lang === want.lang);
-  return hit ? { status: 'ok', voice: hit, list } : { status: 'missing', voice: list[0], list };
+  return hit ? { status: 'ok', voice: hit, list } : { status: 'missing', voice: dflt, list };
 }
 
 /**

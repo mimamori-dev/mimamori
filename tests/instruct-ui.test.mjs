@@ -43,6 +43,6 @@ test('画面: 遠隔のボタンは remote-ui.js が出す(旧 /remote-info の�
 test('画面: 待ち受け停止中は、指示は溜まって消えない旨を補足する', () => {
   const js = read('office.js'), css = read('style.css');
   assert.ok(js.includes('listenText(ibInfo)'));
-  assert.ok(js.includes('部長が待ち受けを再開するまで、送った指示は溜まります(消えません)'));
+  assert.ok(js.includes('部長が待ち受けを再開するまで、送った指示は溜まります(50件まで。あふれたら古い順に捨てます)'));
   assert.ok(css.includes('.ib-status .ib-keep'));
 });

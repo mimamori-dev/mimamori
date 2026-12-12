@@ -41,7 +41,10 @@ export function mountAttention(scope) {
 
   let isRemote = false;
   let soundOn = lsGet(KEY_SOUND) !== 'off';
-  let unlocked = false; // ブラウザの自動再生制限: 最初のクリック後に有効
+  // ブラウザの自動再生制限: 最初のクリック後に有効。フロアに入り直す(mount し直す)と、クリックの listener は新しい方に付くだけで
+  // クリックは来ないので、ページ全体の「操作済み」(userActivation・前の mount の印)を引き継ぐ。引き継がないと、入り直した後の新着が鳴らない(NT-02)
+  const activated = () => g.__mimamoriAudioUnlocked === true || g.navigator?.userActivation?.hasBeenActive === true;
+  let unlocked = activated();
   let ctx = null;
   let known = null; // 既知の key の集合(最初の snapshot は鳴らさない)
   let count = 0;
@@ -54,10 +57,11 @@ export function mountAttention(scope) {
   }
   // 新着の瞬間に1回だけ(画面が裏でも繰り返さない)
   function beep() {
+    if (!unlocked && activated()) unlocked = true;
     if (isRemote || !soundOn || !unlocked) return;
     const a = audio(); if (!a) return;
     try {
-      if (a.state === 'suspended') a.resume();
+      if (a.state !== 'running') a.resume()?.catch?.(() => {}); // suspended のほか interrupted(Safari)・閉じかけでも試す。拒否されても鳴らす処理は続ける
       [[880, 0], [1175, 0.17]].forEach(([f, dt]) => {
         const o = a.createOscillator(); const gn = a.createGain();
         o.type = 'sine'; o.frequency.value = f;
@@ -67,7 +71,7 @@ export function mountAttention(scope) {
       });
     } catch { /* 鳴らせなくても動く */ }
   }
-  const unlock = () => { unlocked = true; audio(); renderSwitches(); };
+  const unlock = () => { unlocked = true; g.__mimamoriAudioUnlocked = true; audio(); renderSwitches(); };
   document.addEventListener('pointerdown', unlock, { once: true });
   document.addEventListener('keydown', unlock, { once: true });
 

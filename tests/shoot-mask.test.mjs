@@ -65,13 +65,13 @@ async function surfaces(s, headers) {
 }
 const leaks = (o) => Object.entries(o).flatMap(([k, t]) => [COMPANY, FLOOR].filter((w) => t.includes(w)).map((w) => `${k}:${w}`));
 
-test('撮影モード(Cookie std): 設定した社名・フロア名がどの経路にも出ない。架空の名前になり、金額・利用枠・トークン量は今までどおり出る', async () => {
+test('撮影モード(Cookie std): 設定した社名・フロア名がどの経路にも出ない。架空の名前になり、利用枠・トークン量は出て、金額は出ない', async () => {
   await setup(async (s) => {
     const o = await surfaces(s, { Cookie: STD });
     assert.deepEqual(leaks(o), []);
     const b = safe(o.building);
     assert.equal(b.company, DEFAULT_COMPANY);
-    assert.ok(b.bar.usd > 0 && b.bar.jpy > 0, '金額は撮影モードでも出る(今までどおり)');
+    assert.equal(b.bar.usd, null, '金額は撮影モードに出さない(QT-05)'); assert.equal(b.bar.jpy, null);
     assert.equal(b.bar.quota.fiveHour.pct, 73, '利用枠も出る');
     assert.ok(b.bar.tokensTotal > 0, 'トークン量も出る');
     assert.ok(b.floors.every((f) => /^第\d+開発部$/.test(f.name)));
@@ -80,7 +80,7 @@ test('撮影モード(Cookie std): 設定した社名・フロア名がどの経
     assert.equal(snap.company, DEFAULT_COMPANY);
     assert.match(snap.title, /^第\d+開発部$/);
     assert.equal(snap.quota.fiveHour.pct, 73);
-    assert.ok(snap.usage.usd > 0);
+    assert.equal(snap.usage.usd, null); assert.equal(snap.usage.jpy, null);
     const share = safe(o.floorShare);
     assert.equal(share.company, DEFAULT_COMPANY);
     assert.match(share.title, /^第\d+開発部$/);
@@ -125,4 +125,17 @@ test('OFFICE_MASK_NAMES=1(maskNames): Cookie が own でも伏せたまま', asy
     assert.deepEqual(leaks(o), []);
     assert.equal(safe(o.building).company, DEFAULT_COMPANY);
   }, { maskNames: true });
+});
+
+test('QT-05: 金額(usd・jpy)は自分用の表示だけ。撮影・スマホの形では null、使用率は出る', async () => {
+  const { publicBuilding } = await import('../lib/building-view.mjs');
+  const { publicUsage } = await import('../lib/public-view.mjs');
+  const b = { usd: 12.3, jpy: 1850, tokensTotal: 5, quota: { fiveHour: { pct: 40, resetsAt: 1 }, sevenDay: { pct: 10, resetsAt: 2 } }, floors: [] };
+  assert.equal(publicBuilding(b, { own: true }).bar.jpy, 1850);
+  for (const o of [{}, { phone: true }]) {
+    const bar = publicBuilding(b, o).bar;
+    assert.equal(bar.usd, null); assert.equal(bar.jpy, null); assert.equal(bar.quota.fiveHour.pct, 40);
+  }
+  const u = publicUsage({ tokens: { total: 9 }, usd: 3, jpy: 450 });
+  assert.equal(u.usd, null); assert.equal(u.jpy, null); assert.equal(u.tokens.total, 9);
 });

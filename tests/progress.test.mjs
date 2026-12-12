@@ -29,14 +29,15 @@ test('hook: TodoWrite は kind:todo で、件数・完了数・進行中の見�
   const e = hook([{ content: '金額1,000,000円を確認する', status: 'completed', activeForm: '確認しています' }, { content: '資料を作る', status: 'in_progress', activeForm: '資料を作っています' }, { content: '報告', status: 'pending', activeForm: '報告しています' }]);
   assert.equal(e.kind, 'todo');
   assert.deepEqual([e.todoTotal, e.todoDone, e.todoCurrent], [3, 1, '資料を作っています']);
-  assert.ok(!JSON.stringify(e).includes('1,000,000') && !JSON.stringify(e).includes('報告しています'));
+  assert.equal(e.todoItems.length, 3); // 一覧の文は自分用の表示のために各40字で送る(標準・撮影・スマホには出さない: progress-eta.test.mjs)
+  assert.equal(e.todoOp, 'replace');
   assert.equal(hook(todos('in_progress'), { agent_id: 'a1', agent_type: 'implementer' }).agentId, 'a1');
 });
 
 test('summarizeTodos: 見出しは activeForm 優先・40字まで。0件・不正は null、不正な項目は数えない', () => {
   assert.equal(summarizeTodos([{ content: '本文だけ', status: 'in_progress' }]).current, '本文だけ');
   assert.equal(summarizeTodos([{ content: 'x', status: 'in_progress', activeForm: 'あ'.repeat(60) }]).current.length, 40);
-  assert.deepEqual(summarizeTodos([{ content: 'a', status: 'completed' }, { status: 'weird' }, null, 5, { content: 'b', status: 'pending' }]), { total: 2, done: 1, current: '' });
+  assert.deepEqual(summarizeTodos([{ content: 'a', status: 'completed' }, { status: 'weird' }, null, 5, { content: 'b', status: 'pending' }]), { total: 2, done: 1, current: '', items: [{ content: 'a', activeForm: '', status: 'completed' }, { content: 'b', activeForm: '', status: 'pending' }] });
   for (const bad of [[], null, undefined, 'x', {}, [null], [{ status: 'x' }]]) assert.equal(summarizeTodos(bad), null, JSON.stringify(bad));
   assert.equal(hook([]).kind, 'tool'); // 使える項目が無ければふつうのツール呼び出し
   assert.equal(hook(undefined).kind, 'tool');
@@ -49,7 +50,7 @@ test('state: 部長の進捗% = 完了数 ÷ 全項目数。見出し・件数�
   assert.equal(member(s, 'bucho').progress, null); // ToDo が無ければ % を出さない
   applyEvent(s, hook(todos('completed', 'in_progress', 'pending')));
   const p = member(s, 'bucho').progress;
-  assert.deepEqual({ ...p, updatedAt: typeof p.updatedAt }, { pct: 33, done: 1, total: 3, current: '作業2を行っています', updatedAt: 'number' });
+  assert.deepEqual({ pct: p.pct, done: p.done, total: p.total, current: p.current, updatedAt: typeof p.updatedAt }, { pct: 33, done: 1, total: 3, current: '作業2を行っています', updatedAt: 'number' });
   assert.equal(local(s).board.find((c) => c.owner === '部長').pct, 33);
   applyEvent(s, hook(todos('completed', 'completed', 'completed')));
   assert.equal(member(s, 'bucho').progress.pct, 100);
@@ -95,12 +96,12 @@ test('state: 委任の記録が無い担当も自分の席に付く。stop と�
   assert.equal(member(s, 'bucho').progress.pct, 0); // -5 は 0 に、99 は 3 に丸める(最後の有効値)
 });
 
-test('遠隔(スマホ)の snapshot は pct だけ。進行中の見出し・件数は出さず、SSE のイベントにも見出しを載せない', async () => {
+test('遠隔(スマホ)の snapshot は数字だけ。進行中の見出し・一覧の文は出さず、SSE のイベントにも見出しを載せない', async () => {
   const s = createState(roster);
   applyEvent(s, hook([{ content: '機密の内容', status: 'in_progress', activeForm: '金額1,234,567円を確認しています' }]));
-  assert.deepEqual(member(s, 'bucho', { local: false }).progress, { pct: 0 });
+  assert.deepEqual(member(s, 'bucho', { local: false }).progress, { pct: 0, percent: 0, done: 0, total: 1, etaMin: null }); // 数字だけ(見出しは出さない)
   assert.ok(!JSON.stringify(snapshotAny(s)).includes('1,234,567'));
-  assert.equal(member(s, 'bucho').progress.current, '金額1,234,567円を確認しています');
+  assert.equal(member(s, 'bucho').progress.current, '金額(金額)を確認しています'); // 自分用でも金額は伏せ字(共通関数)
 
   const srv = await startTestServer({ port: 0, allowedRoot: dir });
   try {

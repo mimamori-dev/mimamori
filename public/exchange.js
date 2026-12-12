@@ -2,6 +2,7 @@
 // floor.js が張るフロアのストリーム(window の mimamori:snapshot)を読むだけ。文字はすべて textContent で入れ、伏せ字を通す。
 // 評価ファイルが無いフロアでは、通信簿の欄も評価の見出しも出さない(エラーにもしない)。
 import { redactText } from '/shared/redact.mjs';
+import { progressModel } from './progress-view.js';
 import { isOwnView, historyRows, staffScore, bossCard, barModel, fmtScore, fmtDiff, diffKind, LOW_LINE, reviewList, roundSeries, roleShort } from './exchange-view.js';
 
 export function mountExchange(scope) {
@@ -26,11 +27,15 @@ card.setAttribute('aria-label', '部長の通信簿');
 card.hidden = true;
 const leftcol = document.getElementById('leftcol');
 const instr = document.getElementById('instr');
-if (leftcol) leftcol.insertBefore(card, instr ? instr.nextSibling : null); else host.append(card);
+if (leftcol) leftcol.insertBefore(card, instr ?? null); else host.append(card);
 
 function markOf(low) { return low ? '⚠ 6点未満' : ''; }
 
-function scoreRow(it, withBar = true) {
+const bodyOpen = new Set(); // 本文を開いている履歴の行(再描画しても開いたままにする)
+const whyOpen = new Set(); // 「下がった理由」を開いている項目名(再描画しても開いたままにする)
+
+// reason: 下がった項目を押すと出す文(点数の前回→最新と、自分用だけ最新の「直す点」)。null なら押せない
+function scoreRow(it, withBar = true, reason = null) {
   const li = el('li', `xc-row${it.low ? ' low' : ''}`);
   li.append(el('span', 'xc-l', safe(it.label)));
   const v = el('b', 'xc-v', fmtScore(it.score));
@@ -38,6 +43,15 @@ function scoreRow(it, withBar = true) {
   d.title = '前回との差';
   li.append(v, d);
   if (it.low) { const m = el('span', 'xc-m', '⚠'); m.title = `${LOW_LINE}点未満`; m.setAttribute('aria-label', `${LOW_LINE}点未満`); li.append(m); }
+  if (reason) {
+    const key = it.label;
+    const open = whyOpen.has(key);
+    const w = el('button', 'xc-why', open ? '▲ 理由を閉じる' : '▼ 点が下がった理由');
+    w.type = 'button'; w.setAttribute('aria-expanded', String(open));
+    const p = el('p', 'xc-reason', reason); p.hidden = !open;
+    w.addEventListener('click', () => { const o = p.hidden; p.hidden = !o; if (o) whyOpen.add(key); else whyOpen.delete(key); w.setAttribute('aria-expanded', String(o)); w.textContent = o ? '▲ 理由を閉じる' : '▼ 点が下がった理由'; });
+    li.append(w, p);
+  }
   if (withBar && it.score !== null) {
     const bar = el('i', 'xc-bar');
     bar.style.setProperty('--w', `${Math.max(0, Math.min(100, it.score * 10))}%`);
@@ -77,13 +91,18 @@ function renderCard() {
   card.hidden = !b;
   if (!b) { card.replaceChildren(); return; }
   const head = el('div', 'xc-head');
-  head.append(el('h2', 'xc-title', '部長の通信簿'));
+  const ttl = el('div', 'xc-ttl');
+  ttl.append(el('h2', 'xc-title', '部長の通信簿'), el('small', 'xc-sub', '4項目の平均点'));
+  head.append(ttl);
   const tot = el('span', `xc-total${b.low ? ' low' : ''}`);
   tot.append(el('b', null, fmtScore(b.total)), el('small', null, '点'), el('span', `xc-d ${diffKind(b.totalDiff)}`, fmtDiff(b.totalDiff)));
   if (b.low) tot.append(el('span', 'xc-m', '⚠'));
   head.append(tot);
   const ul = el('ul', 'xc-list');
-  ul.append(...b.items.map((it) => scoreRow(it)));
+  const latestImprove = b.own ? safe(b.history[b.history.length - 1]?.improve ?? '') : '';
+  // 評価の文(直す点)は自分用だけ。標準・撮影・スマホは点数の前回→最新だけ
+  const whyOf = (it) => (it.diff !== null && it.diff < 0 ? `${it.label}: 前回 ${fmtScore(it.previous ?? (it.score !== null ? it.score - it.diff : null))}点 → 最新 ${fmtScore(it.score)}点(${fmtDiff(it.diff)})${latestImprove ? `\n最新の評価の「直す点」: ${latestImprove}` : ''}` : null);
+  ul.append(...b.items.map((it) => scoreRow(it, true, whyOf(it))));
   const sub = el('p', 'xc-note', b.low || b.items.some((i) => i.low) ? `⚠ は ${LOW_LINE}点未満の項目です` : '各項目は10点満点・差は前回との比べです');
   card.replaceChildren(head, ul, sub);
   if (b.history.length) {
@@ -134,7 +153,7 @@ function renderReviewPanel() {
   head.append(titles, x);
   const body = el('div', 'xp-body');
   const sec = el('section', 'xp-sec');
-  sec.append(el('h3', null, '平均'));
+  sec.append(el('h3', null, `平均点(${rv.reviewers.length}人の最新の点・10点満点)`));
   const t = el('p', `xp-big${rv.low ? ' low' : ''}`);
   t.append(el('b', null, fmtScore(rv.average)), el('small', null, '点 '), el('span', `xc-d ${diffKind(rv.averageDiff)}`, fmtDiff(rv.averageDiff)));
   if (rv.low) t.append(el('span', 'xc-m', ' ⚠ 6点未満'));
@@ -197,6 +216,28 @@ function renderPanel() {
   head.append(titles, st, x);
   const body = el('div', 'xp-body');
 
+  // 進み具合(作業中だけ)。数字は全表示で出す。やることの一覧は自分用だけ
+  if (m.status === 'working') {
+    const pm = progressModel(m.progress, { own: isOwn });
+    const sec = el('section', 'xp-sec xp-pg');
+    sec.append(el('h3', null, '進み具合'));
+    const row = el('p', 'xp-pgrow');
+    if (pm.kind === 'pct') { const bar = el('i', 'xp-pgbar'); bar.style.setProperty('--pct', `${pm.pct}%`); row.append(bar); }
+    row.append(el('b', null, pm.label));
+    if (pm.eta) row.append(el('span', 'xp-eta', pm.eta));
+    sec.append(row);
+    if (pm.todos.length) {
+      const ul = el('ul', 'xp-todos');
+      for (const t of pm.todos) {
+        const li = el('li', `xp-todo ${t.status}`);
+        li.append(el('span', 'xp-tm', t.mark), el('span', 'xp-tt', safe(t.text)), el('em', 'xp-ts', t.state));
+        ul.append(li);
+      }
+      sec.append(ul);
+    }
+    body.append(sec);
+  }
+
   // やりとりの履歴(部長以外)
   if (m.seat !== 'bucho') {
     const sec = el('section', 'xp-sec');
@@ -210,6 +251,16 @@ function renderPanel() {
         const meta = el('div', 'xp-exm');
         meta.append(el('span', 'xp-ext', fmtT(r.t)), el('span', 'xp-exw', r.who));
         li.append(meta, el('p', 'xp-ext2', safe(r.text)));
+        // 依頼・返事の本文(先頭600字・伏せ字済み)。自分用のデータにだけ入っている。押して開く
+        if (isOwn && r.body) {
+          const key = `${m.seat}|${r.t}|${r.dir}`;
+          const open = bodyOpen.has(key);
+          const tg = el('button', 'xp-bt', open ? '▲ 本文を閉じる' : '▼ 本文を見る');
+          tg.type = 'button'; tg.setAttribute('aria-expanded', String(open));
+          const bp = el('p', 'xp-body-text', safe(r.body)); bp.hidden = !open;
+          tg.addEventListener('click', () => { const o = bp.hidden; bp.hidden = !o; if (o) bodyOpen.add(key); else bodyOpen.delete(key); tg.setAttribute('aria-expanded', String(o)); tg.textContent = o ? '▲ 本文を閉じる' : '▼ 本文を見る'; });
+          li.append(tg, bp);
+        }
         ul.append(li);
       }
       sec.append(ul);

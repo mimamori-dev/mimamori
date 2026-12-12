@@ -97,6 +97,24 @@ test('AskUserQuestion は ask として送られ、decisions に載る(回答は
   } finally { await s.close(); }
 });
 
+test('SessionStart で、ポートを持つ相手が応答しなくても、起動待ちは約2秒で打ち切って終了コード0', async () => {
+  const hang = net.createServer(() => {}); // つながるが何も返さない
+  await new Promise((r) => hang.listen(0, '127.0.0.1', r));
+  const port = hang.address().port;
+  try {
+    const r = await runHook(JSON.stringify({ hook_event_name: 'SessionStart' }), port);
+    assert.equal(r.code, 0);
+    assert.equal(r.out + r.err, '');
+    assert.ok(r.ms < 6000, `took ${r.ms}ms`); // 以前は約8秒以上
+  } finally { hang.close(); hang.closeAllConnections?.(); }
+});
+
+test('サーバーが止まっているとき、イベントの送信は接続拒否ですぐ終わる(待たない)', async () => {
+  const r = await runHook(JSON.stringify(readInput), await freePort());
+  assert.equal(r.code, 0);
+  assert.ok(r.ms < 3000, `took ${r.ms}ms`);
+});
+
 test('SessionStart でサーバーが無ければ自動起動する', async () => {
   const port = await freePort();
   let pid;

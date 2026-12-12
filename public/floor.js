@@ -65,9 +65,17 @@ const FLOOR_HTML = `
       </div>
       <p id="tts-voice-now" class="note tts-now" role="status"></p>
       <p id="tts-try-note" class="note" role="status"></p>
-      <label for="tts-bvoice">ブラウザの声(この PC の中の日本語の声だけ。VOICEVOX が使えないときに読み上げます)</label>
+      <label for="tts-bvoice">ブラウザの声(ふだんは PC の中の日本語の声だけ。VOICEVOX が使えないときに読み上げます)</label>
       <select id="tts-bvoice" disabled><option value="">声の一覧を読み込んでいます…</option></select>
       <p id="tts-bvoice-note" class="note" role="status"></p>
+      <div id="tts-online-row" class="tts-online" hidden>
+        <label class="tts-online-l"><input id="tts-online" type="checkbox"> インターネットの声を使う(読み上げる文が外のサーバーに送られます)</label>
+        <div id="tts-online-confirm" class="tts-online-confirm" role="alertdialog" aria-label="インターネットの声の確認" hidden>
+          <p>読み上げる文が Google や Microsoft など外のサーバーに送られます。内容に注意してください。それでもオンにしますか</p>
+          <button id="tts-online-yes" class="tts-vvbtn" type="button">はい</button>
+          <button id="tts-online-no" class="tts-vvbtn" type="button">やめる</button>
+        </div>
+      </div>
       <p class="note">選んだ声は、このブラウザだけに保存されます(別のブラウザでは選び直しが必要です)</p>
       <label for="tts-speaker">話者ID(上の選択と連動。番号で指定したいとき)</label>
       <input id="tts-speaker" type="number" min="0" max="9999" step="1" value="11" inputmode="numeric">

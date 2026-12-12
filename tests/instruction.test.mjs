@@ -315,7 +315,7 @@ test('待ち受けスクリプト: サーバーが無くても落ちず、出て
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(w.out(), '');
   assert.equal(w.p.exitCode, null); // 生きて再試行している
-  const s = await startServer({ port, allowedRoot: dir });
+  const s = await startTestServer({ port, allowedRoot: dir }) /* 保存先を一時の場所にする。本物の data/inbox に確認前の指示が残ると次の実行で渡る */;
   try {
     const { id } = JSON.parse((await postI(s, 'おそい起動')).text);
     const r = await w.done;

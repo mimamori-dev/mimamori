@@ -501,3 +501,14 @@ test('フォルダを開く: 遠隔・他サイト・別Hostは 403', async () =
     assert.equal((await post(s, '/deliverable-reveal', { id }, { ...J, Host: 'evil.example:1' })).status, 403);
   }, { revealer: async () => { throw new Error('呼ばれてはいけない'); } });
 });
+
+test('NT-12・DL-15: 撮影モード(Cookie std)からの 開く・承認などは 403 で、何も起きない。自分用は通る', async () => {
+  await withServer(async (s) => {
+    const id = await regId(s, '成果物/メモ.txt');
+    for (const p of ['/deliverable-open', '/deliverable-reveal', '/deliverable-approve', '/deliverable-reject', '/deliverable-posted', '/deliverable-unposted', '/deliverable-undo', '/deliverable-dismiss']) {
+      const r = await raw(s.port, p, { method: 'POST', headers: { ...J, Cookie: 'mimamori_view=std' }, body: JSON.stringify({ id }) });
+      assert.equal(r.status, 403, p);
+    }
+    assert.equal((await post(s, '/deliverable-open', { id })).status, 204, '標準の呼び出し(Cookie なし)は従来どおり');
+  });
+});

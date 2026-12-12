@@ -160,7 +160,7 @@ export function renderBar(root, summary) {
     head,
     waitStat(b, summary),
     stat('トークン', fmtTokens(b.tokensTotal), 'bb-tok'),
-    stat('金額の目安(全フロア)', fmtMoney(b), 'bb-money'),
+    ...(b.jpy != null || b.usd != null ? [stat('金額の目安(全フロア)', fmtMoney(b), 'bb-money')] : []), // 撮影モード・スマホには金額を送らない(null)ので欄ごと出さない
     meter('5時間枠', q.fiveHour, 'bb-five'),
     meter('週間枠', q.sevenDay, 'bb-week'),
     stat('今 動いているフロア', activeText(b), 'bb-active'),

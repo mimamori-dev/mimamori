@@ -1,36 +1,40 @@
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createScope } from '../public/floor-scope.js';
 
 const pub = (n) => fs.readFileSync(new URL(`../public/${n}`, import.meta.url), 'utf8');
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-test('scope: dispose でタイマー・window系イベント・後片付けを全部捨てる', async () => {
-  const s = createScope();
-  const target = new EventTarget();
-  let hits = 0; let ticks = 0; let late = 0; let closed = 0;
-  s.on(target, 'x', () => { hits++; });
-  const w = s.wrap(target); // 代理経由の addEventListener も追跡される
-  w.addEventListener('x', () => { hits++; });
-  s.setInterval(() => { ticks++; }, 5);
-  s.setTimeout(() => { late++; }, 30);
-  s.onDispose(() => { closed++; });
-  target.dispatchEvent(new Event('x'));
-  assert.equal(hits, 2);
-  await sleep(20);
-  assert.ok(ticks > 0);
-  s.dispose();
-  const t0 = ticks;
-  target.dispatchEvent(new Event('x'));
-  await sleep(60);
-  assert.equal(hits, 2, 'dispose 後はイベントを受けない');
-  assert.equal(ticks, t0, 'dispose 後は interval が止まる');
-  assert.equal(late, 0, 'dispose 前に走らなかった timeout は走らない');
-  assert.equal(closed, 1);
-  assert.equal(s.setInterval(() => {}, 5), 0, 'dispose 後の登録は無視する');
-  s.dispose(); // 2回呼んでも壊れない
-  assert.equal(closed, 1);
+test('scope: dispose でタイマー・window系イベント・後片付けを全部捨てる', () => {
+  // 実時間で待つと、負荷で「dispose 前に走らせたい timeout」が先に走るなど順序が崩れるため、時計を偽物にして進める
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  try {
+    const s = createScope();
+    const target = new EventTarget();
+    let hits = 0; let ticks = 0; let late = 0; let closed = 0;
+    s.on(target, 'x', () => { hits++; });
+    const w = s.wrap(target); // 代理経由の addEventListener も追跡される
+    w.addEventListener('x', () => { hits++; });
+    s.setInterval(() => { ticks++; }, 5);
+    s.setTimeout(() => { late++; }, 30);
+    s.onDispose(() => { closed++; });
+    target.dispatchEvent(new Event('x'));
+    assert.equal(hits, 2);
+    mock.timers.tick(20);
+    assert.ok(ticks > 0);
+    assert.equal(late, 0, '30ms の timeout はまだ走らない');
+    s.dispose();
+    const t0 = ticks;
+    target.dispatchEvent(new Event('x'));
+    mock.timers.tick(200);
+    assert.equal(hits, 2, 'dispose 後はイベントを受けない');
+    assert.equal(ticks, t0, 'dispose 後は interval が止まる');
+    assert.equal(late, 0, 'dispose 前に走らなかった timeout は走らない');
+    assert.equal(closed, 1);
+    assert.equal(s.setInterval(() => {}, 5), 0, 'dispose 後の登録は無視する');
+    s.dispose(); // 2回呼んでも壊れない
+    assert.equal(closed, 1);
+  } finally { mock.timers.reset(); }
 });
 
 test('office.js は import しただけでは接続せず、startOffice の中で floor のストリームだけを張る', () => {

@@ -49,8 +49,15 @@ function setup() {
     document.body.append(veil);
     requestAnimationFrame(() => setTimeout(() => location.reload(), 60));
   });
+  // いまどちらの表示かを、ボタン(押すと切り替わる先の名前)とは別に、状態の印で出す(押されたままの取り違え防止)
+  const badge = document.createElement('span');
+  badge.id = 'view-badge';
+  badge.className = `view-badge ${shoot ? 'std' : 'own'}`;
+  badge.dataset.short = shoot ? '撮影用' : '自分用';
+  badge.setAttribute('role', 'status');
+  badge.textContent = shoot ? '今の表示: 撮影用(伏せ字)' : '今の表示: 自分用(中身が出ます)';
   const tools = document.querySelector('#building-bar .bb-tools');
-  if (tools) tools.prepend(btn); else document.body.append(btn);
+  if (tools) tools.prepend(badge, btn); else document.body.append(badge, btn);
 
   // ほかのタブで撮影モードを切り替えたら、このタブも読み込み直す(表示はつないだときに決まるため。古い表示のまま中身が流れ続けないように)
   const follow = () => { if (viewCookie() !== mode) location.reload(); };

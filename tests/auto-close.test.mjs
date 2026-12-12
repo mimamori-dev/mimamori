@@ -19,6 +19,16 @@ fs.mkdirSync(path.join(root, 'SNS'), { recursive: true });
 fs.writeFileSync(path.join(root, 'SNS', 'a.png'), 'x');
 const J = { 'Content-Type': 'application/json' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 条件が満たされるまで待つ(固定の待ちだと、負荷でタイマーが遅れたとき判定が早すぎて落ちる)。上限は失敗したときだけ効く
+async function until(fn, capMs = 20_000) {
+  const end = Date.now() + capMs;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error('条件が満たされませんでした');
+    await sleep(25);
+  }
+}
 let n = 0;
 const newFile = () => path.join(base, `q${n++}`, 'sns-queue.json');
 const post = (s, p, body) => raw(s.port, p, { method: 'POST', headers: J, body: JSON.stringify(body) });
@@ -58,8 +68,7 @@ test('投稿済みにして猶予が過ぎるとカードが消え、sns-queue.j
     await post(s, '/deliverable-posted', { id });
     assert.ok((await snapOf(s)).deliverables.some((d) => d.id === id));
     assert.equal(loadSns(f, 'demo').length, 1);
-    await sleep(500);
-    assert.equal((await snapOf(s)).deliverables.length, 0);
+    await until(async () => (await snapOf(s)).deliverables.length === 0);
     assert.equal(loadSns(f, 'demo').length, 0);
   }, { snsFile: f, snsPostedGraceMs: 300 });
 });
@@ -79,8 +88,7 @@ test('猶予内に未投稿へ戻すと削除予約が取り消され、カー�
     await post(s, '/deliverable-posted', { id });
     await sleep(150);
     assert.ok((await snapOf(s)).deliverables.some((x) => x.id === id));
-    await sleep(500);
-    assert.equal((await snapOf(s)).deliverables.length, 0);
+    await until(async () => (await snapOf(s)).deliverables.length === 0);
   }, { snsFile: f, snsPostedGraceMs: 400 });
 });
 
@@ -90,13 +98,15 @@ test('再起動: 猶予を過ぎた投稿済みは起動時に消え、猶予内
   const t = Date.now();
   const item = (id, o) => ({ id, title: id, path: p, fileName: 'a.png', kind: 'image', note: '', postText: '', createdAt: t, posted: false, postedAt: null, ...o });
   saveSns(f, 'demo', [item('v1', { posted: true, postedAt: t - 10_000 }), item('v2', { posted: true, postedAt: t - 100 }), item('v3', {})]);
+  // 時計を止めておき(起動が負荷で遅れても v2 の猶予が先に切れない)、あとで猶予の先まで進める
+  let clock = t;
   await withServer(async (s) => {
     const ids = (await snapOf(s)).deliverables.map((d) => d.id).sort();
     assert.deepEqual(ids, ['v2', 'v3']);
     assert.deepEqual(loadSns(f, 'demo').map((d) => d.id).sort(), ['v2', 'v3']);
-    await sleep(1100);
-    assert.deepEqual((await snapOf(s)).deliverables.map((d) => d.id), ['v3']);
-  }, { snsFile: f, snsPostedGraceMs: 1000 });
+    clock = t + 5000;
+    await until(async () => (await snapOf(s)).deliverables.map((d) => d.id).join() === 'v3');
+  }, { snsFile: f, snsPostedGraceMs: 1000, now: () => clock });
 });
 
 // ---- 依頼B: terminal カードの自動クローズ ----

@@ -29,8 +29,11 @@ async function save(url, body, note) {
   try {
     const r = await fetch(url, { method: 'POST', headers: j, body: JSON.stringify(body) });
     note.classList.toggle('bs-ok', r.ok);
+    let saved = null;
+    if (r.ok) { try { saved = await r.json(); } catch { /* 本文が無くても保存は済み */ } }
     note.textContent = r.ok ? '✓ 保存しました' : r.status === 403 ? 'この画面からは変更できません(この PC のブラウザから開いてください)' : `保存できませんでした(エラー ${r.status})`;
-  } catch { note.textContent = '保存できませんでした(通信エラー)'; }
+    return saved;
+  } catch { note.textContent = '保存できませんでした(通信エラー)'; return null; }
 }
 function field(label, value, notice, url, makeBody, id, sub, { allowEmpty = false, placeholder = '' } = {}) {
   const row = el('div', 'bs-row');
@@ -48,7 +51,7 @@ function field(label, value, notice, url, makeBody, id, sub, { allowEmpty = fals
     msg.classList.remove('bs-ok');
     const p = allowEmpty && input.value.trim() === '' ? null : nameProblem(input.value);
     if (p) { msg.textContent = p; return; }
-    void save(url, makeBody(input.value), msg);
+    void save(url, makeBody(input.value), msg).then((s) => { if (s && typeof s.company === 'string' && input.value.trim() === '') input.value = s.company; }); // 空欄で保存したら、戻った名前を入れる(CM-07)
   });
   row.append(lab);
   if (sub) row.append(el('p', 'bs-sub', sub));
@@ -133,7 +136,7 @@ export async function openSettings(container, { notice = '' } = {}) {
   head.append(el('h2', null, 'ビルの設定'), close);
   try {
     const [co, bld] = await Promise.all([getJson('/building-settings'), getJson('/building')]);
-    const kids = [head, field('社名', co.company, COMPANY_NOTICE, '/building-settings', (v) => ({ company: v }), 'bs-company'), el('h3', null, 'フロア名(プロジェクトごとに付けられます)'), el('p', 'bs-sub', FLOOR_NAME_GUIDE)];
+    const kids = [head, field('社名', co.company, COMPANY_NOTICE, '/building-settings', (v) => ({ company: v }), 'bs-company', undefined, { allowEmpty: true }), el('h3', null, 'フロア名(プロジェクトごとに付けられます)'), el('p', 'bs-sub', FLOOR_NAME_GUIDE)];
     for (const [i, f] of (bld.floors || []).entries()) {
       let cur = f.name; let col = f.color;
       try { const fs = await getJson(`/floor-settings?floor=${encodeURIComponent(f.key)}`); cur = fs.name; col = fs.color ?? col; } catch { /* 一覧の名前を使う */ }

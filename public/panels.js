@@ -161,7 +161,9 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
     errs.delete(id);
     let ok = false;
     try {
-      const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      // いまのフロアへ送る(印が無いと、見ているフロアではなく既定のフロアに届いてしまう)
+      const fk = /^#\/floor\/([A-Za-z0-9_-]{1,64})/.exec(window.location.hash)?.[1];
+      const r = await fetch(fk ? `${path}?floor=${encodeURIComponent(fk)}` : path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       ok = r.ok;
       if (!ok) errs.set(id, r.status === 409 ? 'すでに操作済みです' : `送れませんでした(エラー ${r.status})`);
     } catch { errs.set(id, '送れませんでした(通信エラー)'); }
@@ -268,8 +270,9 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
     if (rvd) li.append(reviewBadges(document, rvd, { onOpen: openReview }));
     if (d.sns && d.postText) li.append(snsText(d));
     const row = el('div', 'pn-card-act');
+    let dangerRow = null;
     if (approving || rejecting) {
-      const bar = el('div', 'pn-confirm');
+      const bar = el('div', `pn-confirm${rejecting ? ' rej' : ''}`);
       bar.setAttribute('role', 'status');
       bar.append(el('span', 'pn-confirm-tx', approving ? '承認を送りました。' : '差し戻しを送りました。'));
       const u = el('button', 'pn-btn undo', '取り消す');
@@ -306,11 +309,13 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
         row.append(a, r);
         if (d.sns) {
           // 却下: コメント無しで1回で下げる(SNS の下書きを使わないとき)。送ったあとの「取り消す」の猶予は差し戻しと同じ
-          const ng = el('button', 'pn-btn ghost reject', '却下');
+          // 承認・差し戻しのすぐ隣だと押し間違えるので、別の段に離し、危険色にする
+          const ng = el('button', 'pn-btn reject', '却下');
           ng.type = 'button';
-          ng.title = 'この投稿案を使わないことにします(コメントなし。送ったあと数秒は取り消せます)';
+          ng.title = 'この投稿案を使わないことにします(コメントなし。送ったあと数秒は「取り消す」で戻せます)';
           ng.addEventListener('click', () => { rjOpen.delete(d.id); post('/deliverable-reject', { id: d.id }, d.id); });
-          row.append(ng);
+          dangerRow = el('div', 'pn-card-danger');
+          dangerRow.append(el('small', 'pn-danger-cap', 'この案を使わないとき'), ng);
         }
       }
       if (st === 'rejected') {
@@ -336,6 +341,7 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
       }
     }
     li.append(row);
+    if (dangerRow) li.append(dangerRow);
     if (errs.has(d.id)) li.append(el('span', 'pn-err', errs.get(d.id)));
     if (rejecting || (!final && !approving && rjOpen.has(d.id))) li.append(rejectForm(d, rejecting));
     return li;
@@ -359,7 +365,8 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
     snBadge((snap.snsCounts ?? { pending: 0 }).pending);
     if (mobileMq.matches) snSetOpen(false);
     dv.hidden = false;
-    if (!Array.isArray(snap.deliverables) || mobileMq.matches) {
+    // 撮影モード(Cookie mimamori_view=std。画面共有・録画向け)も、スマホ幅・遠隔と同じ件数だけ。開く・承認などのボタンを出さない(NT-12・DL-15)
+    if (!Array.isArray(snap.deliverables) || mobileMq.matches || document.cookie.split(';').some((c) => c.trim() === 'mimamori_view=std')) {
       // 遠隔・スマホ幅: 件数だけ(ボタン・入力欄・取り消しバーなし。入力中の下書きは残す)
       const n = Array.isArray(snap.deliverables) ? snap.deliverables.filter((d) => ACTIVE.has(d.status)).length : snap.deliverableCount;
       const sc = snap.snsCounts ?? { pending: 0, posted: 0 };

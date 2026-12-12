@@ -6,26 +6,26 @@
 .ap-head { display: flex; align-items: center; gap: 10px; }
 .ap-title { font-size: 13px; color: #fff; background: #e8962e; border-radius: 10px; padding: 3px 14px; }
 .ap-critical .ap-title { background: #d9473f; }
-.ap-more { font-size: 11px; color: #a2701a; background: #fff; border-radius: 9px; padding: 1px 9px; }
-.ap-k { display: block; margin: 8px 0 3px; font-size: 11px; color: #7a6a52; }
+.ap-more { font-size: 12px; color: #a2701a; background: #fff; border-radius: 9px; padding: 1px 9px; }
+.ap-k { display: block; margin: 8px 0 3px; font-size: 12px; color: #7a6a52; }
 .ap-cmd { margin: 0; padding: 8px 10px; background: #2b2733; color: #f4f1fa; border-radius: 8px; font: 12.5px/1.5 "Cascadia Mono", Consolas, "Courier New", monospace; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; max-height: 30vh; overflow: auto; user-select: text; }
 .ap-cmd.dim { opacity: 0.55; max-height: 8em; margin-top: 6px; }
 .ap-meta { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 8px 0 0; font-size: 13px; color: var(--ink); }
-.ap-meta dt { color: #7a6a52; font-size: 11.5px; padding-top: 1px; }
-.ap-meta dd { margin: 0; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; }
+.ap-meta dt { color: #7a6a52; font-size: 12px; padding-top: 1px; }
+.ap-meta dd { margin: 0; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: "Cascadia Mono", Consolas, monospace; font-size: 13px; }
 .ap-meta dd.ap-amt { font-family: var(--font); font-weight: bold; font-size: 14px; color: #b3261e; }
 .ap-meta dd.ap-warn { font-family: var(--font); font-weight: bold; color: #b3261e; }
 .ap-checks { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .ap-checks .ap-k { margin: 0 4px 0 0; display: inline; }
-.ap-chip { font-size: 11px; border-radius: 9px; padding: 2px 9px; border: 1.5px solid; background: #fff; }
+.ap-chip { font-size: 12px; border-radius: 9px; padding: 2px 9px; border: 1.5px solid; background: #fff; }
 .ap-chip.ok { color: #2f6b45; border-color: #4fa56d; }
 .ap-chip.ng { color: #fff; background: #d9473f; border-color: #d9473f; font-weight: bold; }
-.ap-chip.na { color: #8a8399; border-color: #cfc9db; }
+.ap-chip.na { color: #645d75; border-color: #cfc9db; }
 .ap-note { margin-top: 8px; padding: 4px 10px 6px; border: 1px dashed #cfc9db; border-radius: 8px; opacity: 0.75; }
 .ap-note .ap-k { margin: 0; }
-.ap-note p { margin: 2px 0 0; font-size: 12px; color: var(--ink-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
-.ap-exp { margin: 8px 0 0; font-size: 11.5px; color: #7a6a52; }
-.ap-alert { margin: 8px 0 0; padding: 6px 10px; background: #fde7e5; border: 2px solid #d9473f; border-radius: 8px; font-size: 12.5px; font-weight: bold; color: #8f1f19; }
+.ap-note p { margin: 2px 0 0; font-size: 13px; color: var(--ink-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ap-exp { margin: 8px 0 0; font-size: 12px; color: #7a6a52; }
+.ap-alert { margin: 8px 0 0; padding: 6px 10px; background: #fde7e5; border: 2px solid #d9473f; border-radius: 8px; font-size: 13px; font-weight: bold; color: #8f1f19; }
 .ap-result { margin: 8px 0 0; font-size: 15px; font-weight: bold; color: #5a3f1a; }
 .ap-result.ok { color: #2f6b45; font-size: 13px; }
 .ap-pc { margin: 10px 0 0; padding: 8px 10px; background: #fff; border: 2px solid #e8962e; border-radius: 10px; font-size: 14px; font-weight: bold; color: #a2701a; text-align: center; }
@@ -42,7 +42,7 @@
 .ap-critical .ap-btn.go { background: #7a2a26; border-color: #7a2a26; }
 .ap-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .ap-btn:focus-visible { outline: 3px solid #3b7dd8; outline-offset: 2px; }
-.ap-err { margin: 6px 0 0; font-size: 12px; color: #b3261e; }
+.ap-err { margin: 6px 0 0; font-size: 13px; color: #b3261e; }
 @media (max-width: 760px) {
   #approval { position: static; width: auto; left: auto; right: auto; top: auto; margin: var(--gap); max-height: none; }
   .ap-btn { padding: 8px 16px; }

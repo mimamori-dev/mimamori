@@ -6,12 +6,13 @@ export function reviewBadges(document, rv, { title = '', onOpen = () => {} } = {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = `rv-row${rv.low ? ' low' : ''}`;
-  b.setAttribute('aria-label', `採点の詳細を見る(平均 ${fmtScore(rv.average)}点)`);
+  b.setAttribute('aria-label', `採点の詳細を見る(${rv.reviewers.length}人の平均 ${fmtScore(rv.average)}点)`);
   const head = document.createElement('span'); head.className = 'rv-head';
   if (title) { const t = document.createElement('span'); t.className = 'rv-title'; t.textContent = title; head.append(t); }
   const av = document.createElement('span'); av.className = 'rv-avg';
   const n = document.createElement('b'); n.textContent = fmtScore(rv.average);
-  const lab = document.createElement('small'); lab.textContent = rv.latestRound !== null ? `平均(第${rv.latestRound}周)` : '平均';
+  const lab = document.createElement('small'); const nRev = rv.reviewers.length;
+  lab.textContent = `平均点(${nRev}人${rv.latestRound !== null ? `・第${rv.latestRound}周` : ''}・10点満点)`;
   const d = document.createElement('span'); d.className = `xc-d ${diffKind(rv.averageDiff)}`; d.textContent = fmtDiff(rv.averageDiff);
   av.append(lab, n, d);
   if (rv.low) { const m = document.createElement('span'); m.className = 'xc-m'; m.textContent = '⚠'; av.append(m); }

@@ -28,7 +28,7 @@ import { createRedactor, nameCheckTerms, redactText, clipRedacted } from './lib/
 import { readEvaluations, latestByTarget, bossReport, reviewSummary, reviewTargets, reviewerLabel } from './lib/evaluations.mjs';
 import { createRefs, maskTree, maskBrowse } from './lib/view-mask.mjs';
 import { publicMessage, publicJson, publicEstimate, createViewPolicy, toolKindOf } from './lib/public-view.mjs';
-import { readAgentDefs } from './lib/roster-from-folder.mjs';
+import { readAgentDefs, userAgentsDirOf } from './lib/roster-from-folder.mjs';
 import { DEFAULT_PROJECT, loadProjects, transcriptInProject, projectsFromOrigin } from './lib/projects.mjs';
 import { createTts, TTS_TEXT_MAX, TTS_BODY_MAX } from './lib/tts.mjs';
 import { createVoicevoxLauncher } from './lib/voicevox-launcher.mjs';
@@ -85,7 +85,7 @@ const cookieOf = (req, name) => {
 // 「投稿済みにする」から掲示板のカードが自動で消えるまでの猶予(この間は「未投稿に戻す」で取り消せる)
 export const SNS_POSTED_GRACE_MS = 3 * 60 * 1000;
 
-export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(os.homedir(), '.claude', 'projects'), now = Date.now, waitMaxSec = 30, assignBubbleMs = 2500, treeRoot = PROJECT_ROOT, commands = null, commandTimeoutMs = 30_000, decisionGraceMs = 5000, deliverableGraceMs = 5000, snsPostedGraceMs = SNS_POSTED_GRACE_MS, openMinIntervalMs = 1000, opener = openWithDefaultApp, revealer = revealInFolder, projectsDir = process.env.OFFICE_PROJECTS_DIR ? path.resolve(process.env.OFFICE_PROJECTS_DIR) : path.join(here, 'projects'), narrowTranscripts = false, snsFile = path.join(DATA_DIR, 'sns-queue.json'), estimatesFile = path.join(DATA_DIR, 'estimates.jsonl'), rootsFile = treeRoot === PROJECT_ROOT ? path.join(DATA_DIR, 'project-roots.json') : null, remoteAllowed = isRemoteEnabled(), extDir = process.env.OFFICE_EXT_DIR || null, voicevoxUrl = 'http://127.0.0.1:50021', voicevoxLauncher = null, ttsTimeoutMs = 30_000, approvalConfigFile = process.env.OFFICE_APPROVAL_CONFIG || path.join(DATA_DIR, 'approval-config.json'), approvalLogFile = path.join(DATA_DIR, 'approvals.jsonl'), approvalTtlMs = 10 * 60 * 1000, approvalGraceMs = 5000, dataDir = null, remoteDir = null, remoteFindIp = findTailscaleIp, remoteListenPort = undefined, timers = { setTimeout, clearTimeout, setInterval, clearInterval }, strictFloors = false, demo = false, evalCheckMs = 5000, maskNames = process.env.OFFICE_MASK_NAMES === '1', showFolderName = process.env.OFFICE_SHOW_FOLDER === '1' } = {}) {
+export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(os.homedir(), '.claude', 'projects'), now = Date.now, waitMaxSec = 30, assignBubbleMs = 2500, treeRoot = PROJECT_ROOT, commands = null, commandTimeoutMs = 30_000, decisionGraceMs = 5000, deliverableGraceMs = 5000, snsPostedGraceMs = SNS_POSTED_GRACE_MS, openMinIntervalMs = 1000, opener = openWithDefaultApp, revealer = revealInFolder, projectsDir = process.env.OFFICE_PROJECTS_DIR ? path.resolve(process.env.OFFICE_PROJECTS_DIR) : path.join(here, 'projects'), narrowTranscripts = false, snsFile = path.join(DATA_DIR, 'sns-queue.json'), estimatesFile = path.join(DATA_DIR, 'estimates.jsonl'), rootsFile = treeRoot === PROJECT_ROOT ? path.join(DATA_DIR, 'project-roots.json') : null, remoteAllowed = isRemoteEnabled(), extDir = process.env.OFFICE_EXT_DIR || null, voicevoxUrl = 'http://127.0.0.1:50021', voicevoxLauncher = null, ttsTimeoutMs = 30_000, approvalConfigFile = process.env.OFFICE_APPROVAL_CONFIG || path.join(DATA_DIR, 'approval-config.json'), approvalLogFile = path.join(DATA_DIR, 'approvals.jsonl'), approvalTtlMs = 10 * 60 * 1000, approvalGraceMs = 5000, dataDir = null, remoteDir = null, remoteFindIp = findTailscaleIp, remoteListenPort = undefined, timers = { setTimeout, clearTimeout, setInterval, clearInterval }, strictFloors = false, demo = false, evalCheckMs = 5000, maskNames = process.env.OFFICE_MASK_NAMES === '1', showFolderName = process.env.OFFICE_SHOW_FOLDER === '1', userAgentsDir = null } = {}) {
   const pricing = readJson('pricing.json');
   // treeRoot は demo(既定のプロジェクト)のルートを上書きする(テスト用)。ほかのプロジェクトのルートは project.json
   const registry = loadProjects({ projectsDir, legacyRosterPath: path.join(here, 'roster.json'), defaultRoot: treeRoot });
@@ -94,7 +94,7 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
   for (const [id, root] of Object.entries(rootsFile ? loadRootOverrides(rootsFile) : {})) {
     const info = registry.get(id);
     const c = info && typeof root === 'string' ? checkRootChoice(root) : { ok: false };
-    if (c.ok) { info.baseRoster = info.roster; info.baseRoot = info.root; info.root = c.root; info.roster = rosterFromFolder(c.root, info.roster, { keepNames: sameFolder(c.root, info.baseRoot) }); } // 前回選んだフォルダの .claude/agents から社員を組む
+    if (c.ok) { info.baseRoster = info.roster; info.baseRoot = info.root; info.root = c.root; info.roster = rosterFromFolder(c.root, info.roster, { keepNames: sameFolder(c.root, info.baseRoot), userAgentsDir }); } // 前回選んだフォルダの .claude/agents から社員を組む
   }
   const clients = new Map(); // res -> { remote: 遠隔側の接続か, project: 見ているプロジェクトの id }
   let listenPort = port;
@@ -105,16 +105,23 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
   let remote = null; // { host, token, allowedHosts, port, server }
   // 公開版の遠隔は既定オフ。画面の「スマホで見る」で入れた状態は dataDir の下に保存し、次の起動から最初からオンにする
   const remoteSettingFile = dataDir ? path.join(dataDir, 'remote-setting.json') : null;
-  const readRemoteSetting = () => { try { return JSON.parse(fs.readFileSync(remoteSettingFile, 'utf8')).enabled === true; } catch { return false; } };
+  const readRemoteSettingFile = () => { try { const j = JSON.parse(fs.readFileSync(remoteSettingFile, 'utf8')); return j && typeof j === 'object' && !Array.isArray(j) ? j : {}; } catch { return {}; } };
+  const readRemoteSetting = () => readRemoteSettingFile().enabled === true;
+  // スマホにフォルダ名を出す(既定オフ)。手で remote-setting.json に "phoneFolderNames": true と書き、再起動すると効く。画面のボタンは無い
+  const phoneFolderNamesOn = remoteSettingFile ? readRemoteSettingFile().phoneFolderNames === true : false;
   const writeRemoteSetting = (enabled) => {
     if (!remoteSettingFile) return;
     fs.mkdirSync(path.dirname(remoteSettingFile), { recursive: true });
-    fs.writeFileSync(remoteSettingFile, JSON.stringify({ enabled }), { mode: 0o600 });
+    fs.writeFileSync(remoteSettingFile, JSON.stringify({ ...readRemoteSettingFile(), enabled }), { mode: 0o600 }); // 手で足した項目を消さない
     try { fs.chmodSync(remoteSettingFile, 0o600); } catch { /* Windows などでは権限を変えられない */ }
   };
   if (remoteSettingFile && readRemoteSetting()) remoteAllowed = true;
   let remoteWatch = null;
   const REMOTE_NOTICE = '同じネットワークの人も URL を知れば見られます。URL を人に見せないでください';
+  // QR は毎回の snapshot に載せず、遠隔の状態が変わった時・/remote-info を取った時から60秒だけ載せる(画面側も60秒で消す)
+  const QR_WINDOW_MS = 60_000;
+  let qrUntil = 0;
+  const openQr = () => { qrUntil = now() + QR_WINDOW_MS; };
   const qrCache = { url: null, svg: null };
   const qrSvgOf = (url) => {
     if (qrCache.url === url) return qrCache.svg;
@@ -128,7 +135,7 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
   const remoteView = (isRemote, withUrl = false) => {
     if (isRemote) return { enabled: true };
     const url = remote ? `http://${remote.host}:${remote.port}/?k=${remote.token}` : null;
-    return { enabled: remoteAllowed, canToggle: true, ...(withUrl ? { url } : {}), qrSvg: url ? qrSvgOf(url) : null, notice: remoteAllowed ? REMOTE_NOTICE : null };
+    return { enabled: remoteAllowed, canToggle: true, ...(withUrl ? { url } : {}), qrSvg: url && (withUrl || now() < qrUntil) ? qrSvgOf(url) : null, notice: remoteAllowed ? REMOTE_NOTICE : null };
   };
   // 画面・ログ・成果物ボード・回答掲示板・通知・読み上げへ出す値の出口は、ここ(outbound)の1か所。
   // パス・認証情報・コマンド全文・内部タグ等は常に伏せ、プロジェクト名・フォルダ名は maskNames(OFFICE_MASK_NAMES=1。公開用スクリーンショット向け)のときだけ「プロジェクトA」等にする。
@@ -153,7 +160,7 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
       if (!i.root) continue;
       const c = agentNameCache.get(i.root);
       let names = c && now() - c.at < 5000 ? c.names : null;
-      if (!names) { try { names = readAgentDefs(i.root).map((d) => d.name); } catch { names = []; } agentNameCache.set(i.root, { at: now(), names }); }
+      if (!names) { try { names = readAgentDefs(i.root, { userAgentsDir }).map((d) => d.name); } catch { names = []; } agentNameCache.set(i.root, { at: now(), names }); }
       const known = new Set([...(i.baseRoster ?? i.roster)?.members ?? []].map((m) => m.type));
       for (const n of names) if (!known.has(n)) out.add(n);
     }
@@ -198,14 +205,14 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     const local = !clients.get(res)?.remote;
     // 遠隔(合言葉で通したスマホ)は撮影ではなく社長本人の画面なので、設定した名前は従来どおり(遠隔の社名は元から送らない)
     const shoot = !own && local;
-    const title = own ? floorReg.ownNameOf(floorId) : shoot ? floorReg.fictionalNameOf(floorId) : floorReg.nameOf(floorId);
+    const title = own ? floorReg.ownNameOf(floorId) : shoot ? floorReg.fictionalNameOf(floorId) : local ? floorReg.nameOf(floorId) : floorReg.phoneNameOf(floorId);
     const put = (o) => { if (!o || typeof o !== 'object') return o; return own ? { ...o, title } : { ...o, ...(local ? { company: DEFAULT_COMPANY } : {}), title }; };
     if (name === 'snapshot') return put(out);
     if (name === 'office') return { ...out, snapshot: put(out.snapshot) };
     return out;
   };
   const fictionName = (key) => { const f = floorReg.byKey(key); return f ? floorReg.fictionalNameOf(f.info.id) : ''; };
-  const { setView, isOwn, outRedactor, outbound, send, sendBuilding, json, toolJson, allowed } = createEgress({ redactorFor, policyFor, decorate });
+  const { setView, isOwn, outRedactor, outbound, send, sendBuilding, json, toolJson, allowed } = createEgress({ redactorFor, policyFor, decorate, phoneLabel: (v) => floorReg.isPhoneFolderLabel(v) });
   function serveFile(res, root, rel, extraHeaders = {}) {
     // デコード後に検査する(%2e%2e や %00 を通さない)
     if (rel.includes('..') || rel.includes('\\') || rel.includes('\0')) return notFound(res);
@@ -447,6 +454,8 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
   // 遠隔(Tailscale 経由のスマホ)は、合言葉を持つ閲覧だけ通す。通らなければ理由を伝えず 403
   const REMOTE_POST_PER_MIN = 10;
   const remotePosts = []; // 受け付けた指示POSTの時刻(直近1分の回数制限)
+  // 画面が付ける階のキー(fl-…・demo-N)と別名(project-…)は通す。本物のプロジェクトIDは route と同じく 403(名前の当てずっぽうで実在を確かめさせない)
+  const remoteMayInstruct = (target) => target === DEFAULT_PROJECT || (!!floorReg.byParam(target) && (!floorReg.floors.has(target) || !!floorReg.byKey(target)));
   function remoteGate(req, res, url) {
     const hostOk = [remote.host, ...remote.allowedHosts].some((h) => req.headers.host === `${h}:${remote.port}`);
     const viaCookie = sameKey(cookieOf(req, COOKIE), cookieValue(remote.token, remote.generation));
@@ -460,7 +469,7 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
       const site = req.headers['sec-fetch-site'];
       if (!hostOk || !viaCookie || !sameOrigin || (site !== undefined && site !== 'same-origin')) { res.writeHead(403); res.end(); return false; }
       // 遠隔から指示を送れるのは既定プロジェクトだけ。宛先は route と同じく ?floor= を ?project= より先に見る(?floor= で他を指定されても 403)
-      if ((url.searchParams.get('floor') ?? url.searchParams.get('project') ?? DEFAULT_PROJECT) !== DEFAULT_PROJECT) { res.writeHead(403); res.end(); return false; }
+      if (!remoteMayInstruct(url.searchParams.get('floor') ?? url.searchParams.get('project') ?? DEFAULT_PROJECT)) { res.writeHead(403); res.end(); return false; }
       const t = now();
       while (remotePosts.length && t - remotePosts[0] > 60_000) remotePosts.shift();
       if (remotePosts.length >= REMOTE_POST_PER_MIN) { res.writeHead(429, { 'Retry-After': '60' }); res.end(); return false; }
@@ -535,12 +544,12 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     evalCache.set(info.id, { root, checkedAt: t, sig, value });
     return value;
   };
-  const floorCtx = { accountQuota, evaluationsOf, pricing, allowedRoot, estimatesFile, now, waitMaxSec, narrowTranscripts, clients, send, outRedactor, exportRedact, exportSecrets, snsFile, snsPostedGraceMs, openMinIntervalMs, decisionGraceMs, deliverableGraceMs, assignBubbleMs, opener, revealer, approvalOn, approvals, getRemote: () => remote, remoteView, readSmallJson, json, crossSite, isOwn, showFolderName, timers,
+  const floorCtx = { accountQuota, evaluationsOf, pricing, allowedRoot, estimatesFile, now, waitMaxSec, narrowTranscripts, clients, send, outRedactor, exportRedact, exportSecrets, snsFile, snsPostedGraceMs, openMinIntervalMs, decisionGraceMs, deliverableGraceMs, assignBubbleMs, opener, revealer, approvalOn, approvals, getRemote: () => remote, remoteView, readSmallJson, json, crossSite, isOwn, showFolderName, userAgentsDir, timers,
     onChange: () => scheduleBuildingPush(),
     onActivity: (id, a) => tracker.record(id, { toolKind: a.kind === 'tool' ? toolKindOf(a.toolName) : null, alert: a.alert }) };
   const makeProject = (info) => createFloor(floorCtx, info);
-  const floorReg = createFloorRegistry({ registry, allowedRoot, dataDir, baseRoster: readJson('roster.json'), strict: strictFloors, makeFloor: makeProject, isSafeFolderLabel });
-  floorReg.init();
+  const floorReg = createFloorRegistry({ registry, allowedRoot, dataDir, baseRoster: readJson('roster.json'), strict: strictFloors, makeFloor: makeProject, isSafeFolderLabel, userAgentsDir, phoneFolderNames: () => phoneFolderNamesOn });
+  floorReg.init({ restore: !demo && strictFloors });
   const projects = floorReg.floors;
   if (demo) {
     // デモ: 架空の3フロアだけを表に出す。実際のイベントは流さない(流し込みは demoIngest から)
@@ -549,7 +558,7 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     floorReg.addDemo((k) => ({ id: `dmf${k.slice(-1)}`, name: '', color: '', root: null, roster: readJson('roster.json') }), Number(process.env.OFFICE_DEMO_FLOORS) || 3); // 3以外はデモ起動(tools/demo.mjs --floors N)のときだけ
   }
   const approvalsPending = () => (approvalOn() ? approvals.pendingCount() : 0);
-  const entriesNow = () => floorReg.visible().map((f) => ({ id: f.info.id, key: f.key, name: floorReg.nameOf(f.info.id), ownName: floorReg.ownNameOf(f.info.id), color: floorReg.colorOf(f.info.id), ...(floorReg.folderNameOf(f.info.id) !== null ? { folderName: floorReg.folderNameOf(f.info.id) } : {}), ...f.glance() }));
+  const entriesNow = () => floorReg.visible().map((f) => ({ id: f.info.id, key: f.key, name: floorReg.nameOf(f.info.id), ownName: floorReg.ownNameOf(f.info.id), phoneName: floorReg.phoneNameOf(f.info.id), color: floorReg.colorOf(f.info.id), ...(floorReg.folderNameOf(f.info.id) !== null ? { folderName: floorReg.folderNameOf(f.info.id) } : {}), ...f.glance() }));
   const internalBuilding = (entries = entriesNow()) => {
     const b = summarize(entries, now(), { company: floorReg.company(), approvalsPending: approvalsPending() });
     tracker.noteStaff(b.staffTotal);
@@ -567,7 +576,7 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     let plain = null;
     for (const [res] of buildingClients) {
       if (res.destroyed || res.writableEnded) { buildingClients.delete(res); continue; }
-      if (isOwn(res)) { own ??= publicBuilding(b, { own: true }); sendBuilding(res, own); } else if (buildingClients.get(res)?.remote) { plain ??= publicBuilding(b); sendBuilding(res, plain); } else sendBuilding(res, std);
+      if (isOwn(res)) { own ??= publicBuilding(b, { own: true }); sendBuilding(res, own); } else if (buildingClients.get(res)?.remote) { plain ??= publicBuilding(b, { phone: true }); sendBuilding(res, plain); } else sendBuilding(res, std);
     }
   }
   function scheduleBuildingPush() {
@@ -670,6 +679,8 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     } else if (req.method === 'POST' && p === '/deliverable') {
       if (proj) proj.handleDeliverablePost(req, res); else notFound(res);
     } else if (req.method === 'POST' && (p === '/deliverable-open' || p === '/deliverable-reveal' || p === '/deliverable-undo' || p === '/deliverable-dismiss' || p === '/deliverable-approve' || p === '/deliverable-reject' || p === '/deliverable-posted' || p === '/deliverable-unposted')) {
+      // 撮影モード(画面共有・録画向け。Cookie std か OFFICE_MASK_NAMES=1)からは、ファイルを開く・承認などの操作を受けない(画面もボタンを出さない)
+      if (maskNames || cookieOf(req, VIEW_COOKIE) === 'std') { res.writeHead(403); res.end(); return; }
       if (proj) proj.handleDeliverableAct(req, res, p); else notFound(res);
     } else if (req.method === 'POST' && p === '/decision-resolve') {
       if (proj) proj.handleDecisionResolve(req, res); else notFound(res);
@@ -780,19 +791,20 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
       if (crossSite(req)) { res.writeHead(403); res.end(); return; } // 合言葉入りの URL を返すので、他サイトのページからは読ませない
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       // 公開用スクリーンショットの設定(maskNames と標準の表示)では、合言葉入りの URL を画面に渡さない(QR が写らない)
-      res.end(JSON.stringify({ url: remote && isOwn(res) ? `http://${remote.host}:${remote.port}/?k=${remote.token}` : null }));
+      if (remote && isOwn(res)) openQr();
+      res.end(JSON.stringify({ url: remote && isOwn(res) ? `http://${remote.host}:${remote.port}/?k=${remote.token}` : null, ...(remote && isOwn(res) ? { qrSvg: qrSvgOf(`http://${remote.host}:${remote.port}/?k=${remote.token}`) } : {}) }));
     } else if (p === '/building' || p === '/building/events' || p === '/building/share-snapshot' || p === '/building/timeline') {
       // ビル全体(許可リスト版だけ。自分用の表示でも、フォルダ名を足す以外は同じ)。シェア画像・日報・タイムラプスの元データもここ
       if (req.method !== 'GET') { res.writeHead(405); res.end(); return; }
       if (crossSite(req)) { res.writeHead(403); res.end(); return; }
       const entries = entriesNow();
       const b = internalBuilding(entries);
-      if (p === '/building') allowed(res, 200, isOwn(res) ? publicBuilding(b, { own: true }) : isRemote ? publicBuilding(b) : shootMaskBuilding(publicBuilding(b), { company: DEFAULT_COMPANY, fictionName }));
+      if (p === '/building') allowed(res, 200, isOwn(res) ? publicBuilding(b, { own: true }) : isRemote ? publicBuilding(b, { phone: true }) : shootMaskBuilding(publicBuilding(b), { company: DEFAULT_COMPANY, fictionName }));
       else if (p === '/building/share-snapshot') { const d = publicDaily(tracker.daily(entries), { company: b.company, staffTotal: b.staffTotal, tokensTotal: b.tokensTotal }); allowed(res, 200, isOwn(res) || isRemote ? d : shootMaskDaily(d, { company: DEFAULT_COMPANY, fictionName })); }
       else if (p === '/building/timeline') { const t = publicTimeline(tracker.timeline(entries, { demoFill: demo })); allowed(res, 200, isOwn(res) || isRemote ? t : shootMaskTimeline(t, { fictionName })); }
       else {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
-        sendBuilding(res, isOwn(res) ? publicBuilding(b, { own: true }) : isRemote ? publicBuilding(b) : shootMaskBuilding(publicBuilding(b), { company: DEFAULT_COMPANY, fictionName }));
+        sendBuilding(res, isOwn(res) ? publicBuilding(b, { own: true }) : isRemote ? publicBuilding(b, { phone: true }) : shootMaskBuilding(publicBuilding(b), { company: DEFAULT_COMPANY, fictionName }));
         buildingClients.set(res, { remote: isRemote });
         req.on('close', () => buildingClients.delete(res));
       }
@@ -887,6 +899,7 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     return new Promise((resolve) => {
       rs.once('error', () => resolve(false));
       rs.listen(rPort, rHost, () => {
+        openQr();
         remote = { host: rHost, token, generation: Number.isInteger(generation) && generation > 0 ? generation : 0, allowedHosts, port: rs.address().port, server: rs };
         resolve(true);
       });
@@ -907,6 +920,7 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     try { writeRemoteSetting(true); } catch { remoteAllowed = false; return false; }
     const t = startWatch();
     await t?.first;
+    openQr();
     pushAllSnaps();
     return true;
   }
@@ -916,6 +930,7 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     if (remote) { const r = remote; remote = null; r.server.close(); r.server.closeAllConnections(); }
     let ok = true;
     try { writeRemoteSetting(false); } catch { ok = false; }
+    openQr();
     pushAllSnaps();
     return ok;
   }
@@ -962,7 +977,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   let handle;
   try {
-    handle = await startServer({ port, narrowTranscripts: true, strictFloors: true, dataDir: DATA_DIR, remoteDir: process.env.OFFICE_DATA_DIR ? DATA_DIR : here });
+    handle = await startServer({ port, narrowTranscripts: true, strictFloors: true, userAgentsDir: userAgentsDirOf(), dataDir: DATA_DIR, remoteDir: process.env.OFFICE_DATA_DIR ? DATA_DIR : here });
   } catch (e) {
     if (e?.code === 'EADDRINUSE') console.error(`${port}は使用中です。OFFICE_PORT=… で変更してください(hookやtoolsにも同じ指定が必要)。すでに起動していないかも確認してください。`);
     else if (e?.code === 'ERR_MODULE_NOT_FOUND') console.error(`必要なモジュールが見つかりません。\`npm ci\` を実行してください: ${e.message}`);

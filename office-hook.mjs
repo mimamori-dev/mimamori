@@ -34,12 +34,15 @@ function detach(cmd, args, env) {
 }
 
 async function ensureServerAndBrowser() {
+  // 接続拒否(サーバーが止まっている)は数十ミリ秒で返る。長引くのは、応答しない相手がポートを持っているときの待ちだけなので、
+  // 起動待ちの合計を2秒までで打ち切る(以前は最悪で約8秒。SessionStart は会話の開始を待たせるため)。間に合わなければ、この1件の送信をあきらめる
   let h = await health(300);
   if (!h) {
     detach(process.execPath, [serverPath], info?.serverEnv({ pkgDir, port }));
-    for (let i = 0; i < 20 && !h; i++) {
-      await sleep(100);
-      h = await health(300);
+    const until = Date.now() + 2000;
+    while (!h && Date.now() < until) {
+      await sleep(50);
+      h = await health(Math.max(50, Math.min(200, until - Date.now())));
     }
   }
   if (h && h.clients === 0 && !process.env.OFFICE_NO_BROWSER) {

@@ -2,7 +2,8 @@
 // ONにしたあとに画面へ新しく出た発言だけを、順番待ち(最大3件)で読む。声は VOICEVOX(あれば)→ブラウザの PC の中の日本語の声→無音の順。
 // すべての失敗は握りつぶし、画面は壊さない。スマホ(遠隔)は VOICEVOX の中継を使わず、ブラウザの音声合成だけ。
 import { speechText } from './speech-text.js';
-import { resolveVoice, waitVoices, voiceKey, parseSaved, VOICE_NOTES } from './speech-voice.js';
+import { resolveVoice, waitVoices, voiceKey, parseSaved, VOICE_NOTES, onlineAllowed, isOnlineJa, ownScreen } from './speech-voice.js';
+import { isOwnView } from './exchange-view.js';
 // 読み上げの直前にも伏せ字をかける(サーバーの出口で伏せ済みだが、読み上げは声に出るので二重に守る)。サーバーと同じ実装を配信している
 import { redactText, clipRedacted } from '/shared/redact.mjs';
 
@@ -23,6 +24,7 @@ if (sw) {
 
   const KEY_ON = 'mimamori.tts.on';
   const KEY_SPK = 'mimamori.tts.speaker';
+  const KEY_ONLINE = 'mimamori.tts.online'; // インターネットの声に同意した印(このブラウザだけ。既定は無し=オフ)
   const KEY_BV = 'mimamori.tts.bvoice'; // ブラウザの声(名前と lang)。保存先はこのブラウザだけ
   const DEFAULT_SPEAKER = 11; // 玄野武宏
   const NAMES = { 11: '玄野武宏' };
@@ -123,14 +125,20 @@ if (sw) {
   const bvNote = document.getElementById('tts-bvoice-note');
   let bvLoaded = false; // 一覧の読み込みが終わった(または待ちの上限に来た)
   const savedVoice = () => parseSaved(lsGet(KEY_BV));
+  // 同意が保存されていても、撮影モード・スマホ(自分用の表示でない)では使わない
+  const ownNow = () => ownScreen({ cookieOwn: isOwnView(document.cookie), snap });
+  const onlineOn = () => onlineAllowed({ consent: lsGet(KEY_ONLINE) === '1', own: ownNow() });
+  const olRow = document.getElementById('tts-online-row');
+  const olBox = document.getElementById('tts-online');
+  const olConfirm = document.getElementById('tts-online-confirm');
   const speechSS = () => { try { return window.speechSynthesis ?? null; } catch { return null; } };
   function paintBrowserVoices() {
     const ss = speechSS();
-    const r = resolveVoice(ss ? Array.from(ss.getVoices?.() ?? []) : [], savedVoice(), bvLoaded);
+    const r = resolveVoice(ss ? Array.from(ss.getVoices?.() ?? []) : [], savedVoice(), bvLoaded, { online: onlineOn() });
     if (bvSel) {
       const want = savedVoice();
       const opts = [new Option('ふだんの声(自動)', '')];
-      for (const v of r.list) opts.push(new Option(`${v.name}(${v.lang})`, voiceKey(v)));
+      for (const v of r.list) opts.push(new Option(`${v.name}(${v.lang}${isOnlineJa(v) ? '・オンライン' : ''})`, voiceKey(v)));
       bvSel.replaceChildren(...opts);
       bvSel.disabled = !r.list.length;
       bvSel.value = want && r.status === 'ok' ? voiceKey(want) : '';
@@ -146,6 +154,17 @@ if (sw) {
     await waitVoices(ss, { timeoutMs: 3000, timers: { setTimeout, clearTimeout: (id) => clearTimeout(id) } });
     bvLoaded = true; // 待ちの上限に来ても、この先は「無い」と扱う
     paintBrowserVoices();
+  }
+  // インターネットの声: 既定オフ。オンにするときは確認の文を出し、「はい」のときだけ有効にする。自分用の表示のときだけ欄を出す
+  if (olRow) {
+    olRow.hidden = !ownNow();
+    olBox.checked = onlineOn();
+    olBox.addEventListener('click', (e) => {
+      if (olBox.checked) { e.preventDefault(); olConfirm.hidden = false; olConfirm.querySelector('button')?.focus({ preventScroll: true }); } // まだ有効にしない
+      else { try { localStorage.removeItem(KEY_ONLINE); } catch { /* 無視 */ } olConfirm.hidden = true; paintBrowserVoices(); }
+    });
+    document.getElementById('tts-online-yes')?.addEventListener('click', () => { lsSet(KEY_ONLINE, '1'); olBox.checked = onlineOn(); olConfirm.hidden = true; paintBrowserVoices(); });
+    document.getElementById('tts-online-no')?.addEventListener('click', () => { olConfirm.hidden = true; olBox.checked = onlineOn(); });
   }
   if (bvSel) bvSel.addEventListener('change', () => {
     if (bvSel.value) { const [name, lang] = bvSel.value.split('|'); lsSet(KEY_BV, JSON.stringify({ name, lang })); } else { try { localStorage.removeItem(KEY_BV); } catch { /* 無視 */ } }
@@ -204,8 +223,10 @@ if (sw) {
   }
 
   function onSnapshot(s) {
+    const wasOwn = olRow ? ownNow() : false;
     snap = s;
     isRemote = s?.inbox?.canSend === false;
+    if (olRow && wasOwn !== ownNow()) { olRow.hidden = !ownNow(); olBox.checked = onlineOn(); paintBrowserVoices(); } // 表示の種類が変わったら欄と声の一覧を直す
     if (!isRemote && vvSw && vvSw.hidden) { vvSw.hidden = false; vvRefresh(); } // PC の画面だけ。最初の1回、いまの状態を見る
     const list = Array.isArray(s?.talk) ? s.talk : [];
     if (!on) { markSeen(); return; }

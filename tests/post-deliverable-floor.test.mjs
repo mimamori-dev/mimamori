@@ -27,6 +27,9 @@ function runTool(port, input, env = {}) {
     p.stdout.on('data', (d) => { out += d; });
     p.stderr.on('data', (d) => { err += d; });
     p.on('close', (code) => resolve({ code, out, err }));
+    p.on('error', (e) => resolve({ code: -1, out, err: String(e?.code ?? e) }));
+    // 子が先に終わる(入力を読む前に終了コード2で抜ける)と、書き込みが EPIPE になる。負荷で起動が遅れる順序でも落ちないよう握る
+    p.stdin.on('error', () => {});
     p.stdin.end(JSON.stringify(input));
   });
 }

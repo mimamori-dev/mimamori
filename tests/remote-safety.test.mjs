@@ -97,6 +97,19 @@ test('遠隔からの指示は既定プロジェクトだけ(?project= や ?floo
   });
 });
 
+test('遠隔(スマホ)の画面が付ける階のキーでも指示は通る(RM-05)。未登録のキーは 403', async () => {
+  const s = await startTestServer({ port: 0, allowedRoot: dir, demo: true });
+  assert.equal(await s.enableRemote({ host: '127.0.0.1', token: TOKEN, port: 0 }), true);
+  try {
+    const rp = s.remotePort();
+    const c = `office_key=${TOKEN}`;
+    const key = JSON.parse((await raw(s.port, '/building')).text).floors[0].key;
+    assert.equal((await postRemote(rp, c, `/instruction?floor=${encodeURIComponent(key)}`)).status, 202);
+    assert.equal((await postRemote(rp, c, '/instruction?floor=fl-0000000000')).status, 403);
+    assert.equal(JSON.parse((await raw(s.port, `/instruction/next?floor=${encodeURIComponent(key)}&wait=0`)).text).source, 'remote');
+  } finally { await s.close(); }
+});
+
 test('remote-rotate: --yes で世代が上がり合言葉が変わり、合言葉は出力しない', () => {
   const d = fs.mkdtempSync(path.join(dir, 'rot-'));
   fs.writeFileSync(path.join(d, 'remote.json'), JSON.stringify({ token: TOKEN }));

@@ -121,3 +121,9 @@ test('prompt: 吹き出しは先頭24字(超えたら…)、body は300字まで
   assert.equal(long.title.length, 41);
   assert.equal(ev({ hook_event_name: 'UserPromptSubmit', prompt: 5 }).body, '');
 });
+
+test('TaskUpdate は taskId の別名(task_id・id)も受ける(形が未確認のため)', async () => {
+  const { summarizeTaskTool } = await import('../lib/describe.mjs');
+  assert.equal(summarizeTaskTool('TaskUpdate', { task_id: 3, status: 'completed' }).todoTaskId, '3');
+  assert.equal(summarizeTaskTool('TaskUpdate', { id: 'a', status: 'completed' }).todoTaskId, 'a');
+});

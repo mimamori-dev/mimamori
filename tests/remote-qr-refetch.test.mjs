@@ -1,0 +1,14 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+
+// 0.3.5: 60秒で snapshot から QR が消えても、「QR と URL を表示」で /remote-info から取り直して出せる
+const src = fs.readFileSync(new URL('../public/remote-ui.js', import.meta.url), 'utf8');
+test('表示ボタンは押すたびに /remote-info の qrSvg を取り、取れなければ Tailscale の注意', () => {
+  assert.match(src, /hideBtn\.addEventListener\('click', async \(\) => \{[\s\S]*fetch\('\/remote-info'[\s\S]*j\.qrSvg\.startsWith\('<svg'\)/);
+  assert.match(src, /tsMsg = true; paint\(\)/);
+});
+test('QR が無い状態(waiting)でもボタンは出し、60秒で消す性質は維持', () => {
+  assert.match(src, /st\.mode === 'waiting'\) \{ clearSecret\(\); msg\.textContent = tsMsg \? WAIT_TAILSCALE : ''; hideBtn\.hidden = false/);
+  assert.match(src, /SHOW_MS = 60_000/);
+});

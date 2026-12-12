@@ -111,3 +111,9 @@ test('公開用: 文章・名前・パスが出ない。名前はフックで結
   assert.equal(hooked[0].ref, '担当1');
   assert.ok(!JSON.stringify(hooked).includes('staff-a'));
 });
+
+test('BUG-01: 先頭に BOM があっても、CRLF・末尾改行なしでも、全行を読む', () => {
+  const r = readEvaluations(root(['﻿' + JSON.stringify(mk({ time: '2026-12-10T00:00:00Z', total: 6 })) + '\r', JSON.stringify(mk({ time: '2026-12-11T00:00:00Z', total: 7.5 }))]));
+  assert.equal(r.length, 2);
+  assert.deepEqual(r.map((x) => x.total), [6, 7.5]);
+});

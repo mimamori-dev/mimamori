@@ -26,18 +26,24 @@ const onBtn = el('button', 'ph-btn', 'スマホで見る(オンにする)'); onB
 const offBtn = el('button', 'ph-btn ph-off', 'オフに戻す'); offBtn.type = 'button';
 const notice = el('p', 'ph-notice');
 const msg = el('p', 'ph-msg'); msg.setAttribute('role', 'status');
+const secret = el('div', 'ph-secret'); // QR と URL。左の欄の長さを変えないよう、開いている間だけ画面に浮かせる(CSS)
 const qr = el('div', 'ph-qr');
 const urlRow = el('p', 'ph-url');
+const closeBtn = el('button', 'ph-btn ph-close', 'QR を閉じる'); closeBtn.type = 'button';
+secret.append(qr, urlRow, closeBtn);
 const hideBtn = el('button', 'ph-btn ph-show', 'QR と URL を表示'); hideBtn.type = 'button';
-box.append(title, onBtn, notice, msg, qr, urlRow, hideBtn, offBtn);
+box.append(title, onBtn, notice, msg, hideBtn, offBtn);
+// 左の欄の中だと、欄の重ね合わせ・はみ出しの切り取りで浮かせられないので、画面の直下に置く(開いている間だけ見える)
+document.body.append(secret);
 
 let st = { mode: 'hidden' };
 let url = null; // POST の応答か /remote-info で取る(snapshot には載らない)
 let shown = false; // QR と URL を出している間だけ true
 let timer = null;
 let busy = false;
+let tsMsg = false; // Tailscale が見つからない旨を出すか(有効にした直後、または表示を押して QR が取れなかったとき)
 
-function clearSecret() { clearTimeout(timer); timer = null; shown = false; qr.replaceChildren(); urlRow.textContent = ''; }
+function clearSecret() { clearTimeout(timer); timer = null; shown = false; qr.replaceChildren(); urlRow.textContent = ''; secret.classList.remove('open'); }
 function paint() {
   box.hidden = st.mode === 'hidden';
   if (st.mode === 'hidden') { clearSecret(); url = null; return; }
@@ -46,14 +52,16 @@ function paint() {
   notice.textContent = st.mode === 'off' ? '' : st.notice;
   notice.hidden = !notice.textContent;
   if (st.mode === 'off') { clearSecret(); url = null; msg.textContent = ''; hideBtn.hidden = true; return; }
-  if (st.mode === 'waiting') { clearSecret(); msg.textContent = WAIT_TAILSCALE; hideBtn.hidden = true; return; }
+  // 60秒たつと snapshot から QR が消えて waiting に見えるので、押して取り直せるようにする(Tailscale の注意は、取れなかったときだけ)
+  if (st.mode === 'waiting') { clearSecret(); msg.textContent = tsMsg ? WAIT_TAILSCALE : ''; hideBtn.hidden = false; return; }
   msg.textContent = '';
   if (shown) {
     const img = document.createElement('img');
     img.alt = 'スマホ用の QR コード'; img.width = 150; img.height = 150; img.src = svgDataUrl(st.qrSvg);
     qr.replaceChildren(img);
     urlRow.textContent = url ?? '';
-  } else { qr.replaceChildren(); urlRow.textContent = ''; }
+    secret.classList.add('open');
+  } else { qr.replaceChildren(); urlRow.textContent = ''; secret.classList.remove('open'); }
   hideBtn.hidden = shown;
 }
 function reveal() {
@@ -78,6 +86,7 @@ onBtn.addEventListener('click', async () => {
   if (!r) return;
   url = typeof r.url === 'string' ? r.url : null;
   st = remoteState(r);
+  tsMsg = st.mode === 'waiting';
   if (st.mode === 'on') reveal(); else paint();
 });
 offBtn.addEventListener('click', async () => {
@@ -85,9 +94,13 @@ offBtn.addEventListener('click', async () => {
   if (r) { st = remoteState(r); clearSecret(); url = null; }
   paint();
 });
+closeBtn.addEventListener('click', () => { clearSecret(); paint(); });
 hideBtn.addEventListener('click', async () => {
-  if (url === null) { try { const j = await (await fetch('/remote-info', { cache: 'no-store' })).json(); url = typeof j?.url === 'string' ? j.url : null; } catch { /* 取れなければ QR だけ */ } }
-  reveal();
+  // 60秒を過ぎると snapshot に QR が載らないので、押すたびに /remote-info で取り直す(自分用の表示だけ QR が返る)
+  let j = null;
+  try { j = await (await fetch('/remote-info', { cache: 'no-store' })).json(); } catch { /* 取れなければ出さない */ }
+  url = typeof j?.url === 'string' ? j.url : null;
+  if (typeof j?.qrSvg === 'string' && j.qrSvg.startsWith('<svg')) { st = { mode: 'on', notice: st.notice, qrSvg: j.qrSvg }; tsMsg = false; reveal(); } else { tsMsg = true; paint(); }
 });
 window.addEventListener('mimamori:snapshot', (e) => {
   try {
@@ -97,5 +110,5 @@ window.addEventListener('mimamori:snapshot', (e) => {
     if (changed) paint();
   } catch { /* 画面を止めない */ }
 });
-scope.onDispose(() => { clearSecret(); box.replaceChildren(); });
+scope.onDispose(() => { clearSecret(); box.replaceChildren(); secret.remove(); });
 }

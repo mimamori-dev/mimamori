@@ -200,7 +200,7 @@ test('待ち受け: 同じ id の再配達は出さず、次の要求で ack を
     const r1 = await runWait(f.port, seenFile);
     assert.equal(r1.code, 0);
     assert.equal(r1.out, '[Mimamori経由の社長の指示 id=id-1]\n指示 id-1\n');
-    assert.ok(!/ack=/.test(f.urls[0]), '最初の要求には ack が無い');
+    assert.ok(!/ack=[^&]/.test(f.urls[0]), '最初の要求の ack は空(ack= だけ付けて、確認が来るまで消さない動きにする)');
     const r2 = await runWait(f.port, seenFile);
     assert.equal(r2.code, 0);
     assert.equal(r2.out, '[Mimamori経由の社長の指示 id=id-2]\n指示 id-2\n', '再配達の id-1 は出さない');
@@ -231,4 +231,23 @@ test('待ち受け: 本物のサーバーでも ack 付きの要求を受けて�
     assert.equal(r.out, `[Mimamori経由の社長の指示 id=${id}]\n本物の指示\n`);
     assert.equal((await raw(s.port, `/instruction/next?wait=0.05&ack=${id}`)).status, 204);
   });
+});
+
+test('RM-13: スマホ・撮影の評価は数字と固定のラベルだけ(理由・良かった点・直す点・対象名の文を入れても出ない)', async () => {
+  const { publicEvaluations } = await import('../lib/public-view.mjs');
+  const SECRET = 'SECRET-reason-text';
+  const out = publicEvaluations({
+    staff: [],
+    bossReport: {
+      latest: { time: '2026-12-10T00:00:00Z', total: 7, good: SECRET, improve: SECRET, task: SECRET },
+      total: 7, totalDiff: -1, totalLow: false,
+      items: [{ name: '判断の質', score: 7, previous: 8, diff: -1, low: false, improve: SECRET }, { name: SECRET, score: 6, previous: 6, diff: 0, low: false }],
+      history: [{ time: '2026-12-09T00:00:00Z', total: 8, good: SECRET, improve: SECRET, task: SECRET }],
+    },
+    reviews: [],
+  });
+  assert.ok(!JSON.stringify(out).includes(SECRET));
+  assert.equal(out.boss.items[0].label, '判断の質');
+  assert.equal(out.boss.items[1].label, '項目2');
+  assert.deepEqual(Object.keys(out.boss.history[0]).sort(), ['t', 'total']);
 });

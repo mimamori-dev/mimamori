@@ -35,7 +35,7 @@ export function historyRows(history, { own = false, nick = '担当', boss = '部
   if (!Array.isArray(history)) return [];
   return history.filter((h) => h && typeof h === 'object').map((h) => {
     const dir = h.dir === 'back' ? 'back' : 'to';
-    return { t: num(h.t), dir, who: dir === 'to' ? `${boss} → ${nick}` : `${nick} → ${boss}`, text: exchangeText(h, own) };
+    return { t: num(h.t), dir, who: dir === 'to' ? `${boss} → ${nick}` : `${nick} → ${boss}`, text: exchangeText(h, own), ...(own && typeof h.body === 'string' && h.body ? { body: h.body.slice(0, 600) } : {}) };
   }).reverse();
 }
 

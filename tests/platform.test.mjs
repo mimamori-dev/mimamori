@@ -22,3 +22,13 @@ test('findEngineExe: 非 Windows は指定が無く標準の置き場所にも�
 test('findChrome: CHROME_BIN が存在しないファイルなら null', () => {
   assert.equal(findChrome({ CHROME_BIN: '/home/example/none/chrome' }, 'linux'), null);
 });
+
+test('restrictToOwner: Windows は icacls で継承を切って自分だけに絞る。それ以外は何もしない', async () => {
+  const { restrictToOwner } = await import('../lib/platform.mjs');
+  let args = null;
+  assert.equal(restrictToOwner('D', { platform: 'win32', user: 'me', run: (c, a) => { args = [c, ...a]; return { status: 0 }; } }), true);
+  assert.deepEqual(args, ['icacls', 'D', '/inheritance:r', '/grant:r', 'me:(OI)(CI)F']);
+  assert.equal(restrictToOwner('D', { platform: 'win32', user: 'me', run: () => ({ status: 5 }) }), false);
+  assert.equal(restrictToOwner('D', { platform: 'win32', user: 'me', run: () => { throw new Error('x'); } }), false);
+  assert.equal(restrictToOwner('D', { platform: 'linux', run: () => { throw new Error('no'); } }), true);
+});

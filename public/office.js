@@ -4,11 +4,14 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { redactPaths, redactText, clipRedacted } from '/shared/redact.mjs'; // サーバーと同じ伏せ字の実装(二重実装しない)
 import { createArrivalTracker, ARRIVAL_TEXT, counterText, closingText } from './arrival.js';
 import { createScope } from './floor-scope.js';
+import { progressModel } from './progress-view.js';
 import { bubbleText, freshExchange, staffScore, bossCard, fmtScore, listenText, isOwnView } from './exchange-view.js';
 
 // 1つのフロアのオフィス画面を作る(import しただけでは何も接続しない)。戻り値の dispose で、タイマー・イベント・EventSource・WebGL を全部捨てる。
 // floor.js が先にフロアの DOM(#stage など)を root の中に作ってから呼ぶ。
 export function startOffice(root, { key = null, name: floorName = '', lite = false } = {}) {
+  // 見ているフロアへ送る(鍵が無いと既定のフロアへ届き、複数フロアでは別の階に入るか404になる)
+  const fp = (p) => (key ? `${p}${p.includes('?') ? '&' : '?'}floor=${encodeURIComponent(key)}` : p);
 const S = createScope();
 const { window, document, setInterval, setTimeout, requestAnimationFrame } = S.globals;
 function nullRenderer() {
@@ -421,8 +424,9 @@ function buildSeat(seatId, cfg) {
   pg.hidden = true;
   const pgBar = el('i', 'pg-bar');
   const pgTxt = el('b', 'pg-pct');
+  const pgEta = el('em', 'pg-eta');
   const pgNow = el('em', 'pg-now');
-  pg.append(pgBar, pgTxt, pgNow);
+  pg.append(pgBar, pgTxt, pgEta, pgNow);
   tag.append(name, sc, role, tok, pg);
   tag.style.zIndex = 50;
   if (seatId !== 'president') { // 名札を押すと詳細(やりとりの履歴・評価)が開く
@@ -434,7 +438,7 @@ function buildSeat(seatId, cfg) {
   root.add(tagObj);
 
   avatars.set(seatId, {
-    cfg, root, body, head, arms, laptopBack, bubbleWrap, xWrap, sc, tagObj, name, role, tok, pg, pgBar, pgTxt, pgNow,
+    cfg, root, body, head, arms, laptopBack, bubbleWrap, xWrap, sc, tagObj, name, role, tok, pg, pgBar, pgTxt, pgEta, pgNow,
     phase: Math.random() * Math.PI * 2, stand: 0, lean: 0, kataAt: Math.random() * 4,
     shown: { kind: null, text: null },
   });
@@ -1351,7 +1355,7 @@ function renderInbox(inbox) {
       const note = el('span', 'ib-howto', how); note.hidden = true;
       h.addEventListener('click', () => { note.hidden = !note.hidden; });
       st.append(h, note);
-      st.append(el('span', 'ib-keep', '部長が待ち受けを再開するまで、送った指示は溜まります(消えません)'));
+      st.append(el('span', 'ib-keep', '部長が待ち受けを再開するまで、送った指示は溜まります(50件まで。あふれたら古い順に捨てます)'));
     }
     if (ibInfo.listening && ibInfo.pending > 0) st.append(el('span', 'sent', `送信済み(部長の受け取り待ち ${ibInfo.pending} 件)`));
   }
@@ -1370,7 +1374,7 @@ async function ibSubmit() {
   if (ibBusy || micState !== 'idle' || !text.trim()) return; // 起動中は送らない
   ibBusy = true; ibSend.disabled = true; ibShowError('');
   try {
-    const r = await fetch('/instruction', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    const r = await fetch(fp('/instruction'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
     if (r.status === 202) { ibText.value = ''; ibResize(); }
     else if (r.status === 403 && ibInfo?.canInstruct === true) ibShowError('合言葉が切れました。PCのQRを読み取り直してください');
     else if (r.status === 429 && r.headers.get('Retry-After')) ibShowError('送りすぎです。1分ほど待ってからもう一度送ってください');
@@ -1456,16 +1460,17 @@ function renderAvatars() {
     tg.toggle('is-working', st === 'working');
     tg.toggle('is-idle', st === 'idle');
     tg.toggle('rv-dim', st === 'idle' && reviewActive() && m.seat !== 'bucho' && !rvWanted.has(aid(m.seat))); // レビュー中は、待機の名札を薄くして会議室の名札を読みやすくする
-    const pr = m.progress && Number.isFinite(m.progress.pct) ? m.progress : null; // 推測で%は作らない。無い担当はバーを出さない
-    if (a.pg) {
-      const show = st === 'working' && !!pr;
-      a.pg.hidden = !show;
-      if (show) {
-        const pc = Math.max(0, Math.min(100, Math.round(pr.pct)));
-        a.pgBar.style.setProperty('--pct', `${pc}%`);
-        a.pgTxt.textContent = pc >= 100 ? '完了' : `${pc}%`;
-        a.pgNow.textContent = pr.current ? `いま: ${clip(pr.current, 12)}` : '';
-        a.pgNow.hidden = !pr.current;
+    if (a.pg) { // 推測で%は作らない。一覧が無い作業は「進行中」だけ(バーなし)
+      const pm = progressModel(m.progress, { own: isOwnView(document.cookie), working: st === 'working' });
+      a.pg.hidden = pm.kind === 'none';
+      if (pm.kind !== 'none') {
+        a.pgBar.hidden = pm.kind !== 'pct';
+        if (pm.kind === 'pct') a.pgBar.style.setProperty('--pct', `${pm.pct}%`);
+        a.pgTxt.textContent = pm.label;
+        a.pgEta.textContent = pm.eta;
+        a.pgEta.hidden = !pm.eta;
+        a.pgNow.textContent = pm.current ? `いま: ${clip(pm.current, 12)}` : '';
+        a.pgNow.hidden = !pm.current;
       }
     }
     const nick = seatNick(m);
@@ -1621,7 +1626,7 @@ async function dcPost(path, body) {
   if (dcBusy) return;
   dcBusy = true;
   try {
-    const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const r = await fetch(fp(path), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) $('#dc-note').textContent = r.status === 409 ? 'すでに選択済みか、回答済みです' : `送れませんでした(エラー ${r.status})`;
   } catch { $('#dc-note').textContent = '送れませんでした(通信エラー)'; }
   dcBusy = false;
@@ -1650,7 +1655,7 @@ async function otherSend() {
   $('#dc-other-send').disabled = true;
   let ok = false;
   try {
-    const r = await fetch('/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, other: text }) });
+    const r = await fetch(fp('/answer'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, other: text }) });
     ok = r.ok;
     if (!ok) $('#dc-note').textContent = r.status === 409 ? 'すでに選択済みか、回答済みです' : `送れませんでした(エラー ${r.status})`;
   } catch { $('#dc-note').textContent = '送れませんでした(通信エラー)'; }
@@ -1741,7 +1746,7 @@ function renderDecision() {
       const cancel = $('#dc-cancel');
       cancel.onclick = async () => { await dcPost('/answer-cancel', { id: d.id }); otherSent.delete(d.id); renderDecision(); };
       cancel.disabled = !canClick;
-      tickDecision();
+      updateCancelLabel(); // tickDecision を呼ぶと、回答済みの表示が残っている間は renderDecision と呼び合って止まらなくなる(NT-06)
     }
     const noSend = mobileMq.matches || ibInfo?.canSend !== true;
     note.textContent = mode === 'open' ? (noSend ? 'PCの画面でお答えください' : '下の「社長の指示」入力欄に書いて送ってください(部長が受け取ります)')
@@ -1766,16 +1771,25 @@ function renderDecision() {
   if (h !== dcH) { dcH = h; document.documentElement.style.setProperty('--dc-h', `${h}px`); layout(); }
 }
 function tickDecision() {
+  updateCancelLabel();
+  if (dcAnsweredShow.size || dcTermClosed.size) renderDecision();
+}
+function updateCancelLabel() {
   const d = (current.decisions ?? []).find((x) => x.status === 'pending' && (Number.isInteger(x.choice) || otherConfirming(x)));
   const until = d ? (d.confirmAt != null ? Number(d.confirmAt) : otherSent.has(d.id) ? otherSent.get(d.id) + 5000 : null) : null;
   if (d && until != null) {
     const left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
     $('#dc-cancel').textContent = `取り消す(あと${left}秒)`;
   }
-  if (dcAnsweredShow.size || dcTermClosed.size) renderDecision();
 }
 setInterval(tickDecision, 250);
 
+// 案件カードの担当の席の進み具合(席に無く、カードに % だけあるときは % だけで作る)
+function cardProgress(c) {
+  const m = current.members.find((x) => (x.nickname === c.owner || seatRole(x) === c.owner || x.name === c.owner) && x.status === 'working' && x.progress);
+  if (m) return m.progress;
+  return Number.isFinite(c.pct) ? { pct: c.pct } : null;
+}
 function ownerCount(role) {
   const ms = current.members.filter((m) => (m.nickname === role || seatRole(m) === role || m.name === role) && m.status !== 'idle');
   return ms.reduce((mx, m) => Math.max(mx, countOf(m)), 1);
@@ -1831,10 +1845,15 @@ function renderBoard() {
         const cl = labelOf(c.owner);
         li.title = cl;
         li.append(el('span', 't', `${cl}${ownerCount(c.owner) > 1 ? ` ×${ownerCount(c.owner)}` : ''}`));
-        if (Number.isFinite(c.pct) && key === 'working') {
-          const bar = el('i', 'card-pg');
-          bar.style.setProperty('--pct', `${Math.max(0, Math.min(100, Math.round(c.pct)))}%`);
-          li.append(bar, el('b', 'card-pct', `${Math.round(c.pct)}%`));
+        if (key === 'working') { // 作業の欄: %(完了数)と目安。一覧が無い作業は「進行中」
+          const pm = progressModel(cardProgress(c), { own: isOwnView(document.cookie) });
+          if (pm.kind === 'pct') {
+            const bar = el('i', 'card-pg');
+            bar.style.setProperty('--pct', `${pm.pct}%`);
+            li.append(bar, el('b', 'card-pct', pm.label));
+          } else li.append(el('b', 'card-pct busy', pm.label));
+          if (pm.eta) li.append(el('span', 'card-eta', pm.eta));
+          li.dataset.id += `:${pm.label}:${pm.eta}`;
         }
         if (key === 'reviewing') {
           // 確認している人・いま見ているファイル(契約は snapshot.reviewing。1件だけなので、先頭のカードに付ける)
@@ -1951,7 +1970,7 @@ function renderAnswers() {
       b.type = 'button';
       b.addEventListener('click', async () => {
         b.disabled = true;
-        try { await fetch('/answer-read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id }) }); } catch { b.disabled = false; }
+        try { await fetch(fp('/answer-read'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id }) }); } catch { b.disabled = false; }
       });
       foot.append(b);
     }
@@ -2030,6 +2049,10 @@ function renderUsage() {
     if (typeof u.jpy === 'number') cost += `(約¥${Math.round(u.jpy).toLocaleString('ja-JP')})`;
   }
   $('#st-cost').textContent = cost;
+  // 撮影モード・スマホには金額を送らない(サーバーが null にする)。欄ごと隠す
+  const hasCost = typeof u?.usd === 'number';
+  $('#st-cost').closest('.cost-row').hidden = !hasCost;
+  $('#st-rate').hidden = !hasCost;
   $('#st-rate').textContent = typeof u?.usdJpy === 'number' ? `1ドル=${u.usdJpy}円(仮)` : '為替は仮のレート';
   $('#st-unpriced').hidden = !(u?.unpricedModels?.length > 0);
   const bySeat = u?.bySeat ?? {};
@@ -2633,7 +2656,7 @@ async function cmdInit() {
   if (cmdTried) return;
   cmdTried = true;
   try {
-    const r = await fetch('/commands', { cache: 'no-store' });
+    const r = await fetch(fp('/commands'), { cache: 'no-store' });
     if (!r.ok) throw new Error(String(r.status));
     const j = await r.json();
     cmdList = (Array.isArray(j) ? j : j?.commands ?? []).filter((c) => c && typeof c.id === 'string').map((c) => ({ id: c.id, label: String(c.label ?? c.id) }));
@@ -2666,7 +2689,7 @@ async function cmdRun(c, btn) {
   $('#cmd-title').textContent = `${c.label}を実行しています…`;
   $('#cmd-out').textContent = '';
   try {
-    const r = await fetch('/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: c.id }) });
+    const r = await fetch(fp('/command'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: c.id }) });
     let j = null;
     try { j = await r.json(); } catch { /* 本文が無い・壊れている */ }
     if (!r.ok || !j) {
@@ -2707,7 +2730,7 @@ async function exLoad(target) {
   $('#ex-path').textContent = `/${path}`;
   ul.replaceChildren(el('li', 'ex-msg', '読み込み中…'));
   try {
-    const r = await fetch(byRef ? `/tree?ref=${encodeURIComponent(target.ref)}` : `/tree?path=${encodeURIComponent(path)}`, { cache: 'no-store' });
+    const r = await fetch(fp(byRef ? `/tree?ref=${encodeURIComponent(target.ref)}` : `/tree?path=${encodeURIComponent(path)}`), { cache: 'no-store' });
     if (!r.ok) throw new Error(r.status === 403 ? 'この画面からは見られません' : r.status === 404 && !path ? '読み込めませんでした。フォルダが未設定か、見つかりません。「フォルダを選ぶ」で選んでください' : `読み込めませんでした(エラー ${r.status})`);
     const j = await r.json();
     exLoaded = true;
@@ -2779,7 +2802,7 @@ async function pkLoad(target, fromRoot = false) {
   $('#ex-pk-note').textContent = '';
   ul.replaceChildren(el('li', 'ex-msg', '読み込み中…'));
   try {
-    const r = await fetch(byRef ? `/browse?ref=${encodeURIComponent(target.ref)}` : `/browse?path=${encodeURIComponent(path)}${fromRoot ? '&from=root' : ''}`, { cache: 'no-store' });
+    const r = await fetch(fp(byRef ? `/browse?ref=${encodeURIComponent(target.ref)}` : `/browse?path=${encodeURIComponent(path)}${fromRoot ? '&from=root' : ''}`), { cache: 'no-store' });
     if (!r.ok) throw new Error(r.status === 403 ? 'このフォルダは開けません' : `読み込めませんでした(エラー ${r.status})`);
     const j = await r.json();
     pkPath = typeof j.path === 'string' ? j.path : '';
@@ -2824,11 +2847,11 @@ $('#ex-pk-ok').addEventListener('click', async () => {
   pkBusy = true;
   $('#ex-pk-ok').disabled = true;
   try {
-    const r = await fetch('/project-root', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pkRef ? { ref: pkRef } : { root: pkPath }) });
+    const r = await fetch(fp('/project-root'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pkRef ? { ref: pkRef } : { root: pkPath }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) { $('#ex-pk-note').textContent = j.reason ?? `変えられませんでした(エラー ${r.status})`; return; }
     $('#ex-picker').hidden = true;
-    setOfficeTitle(j.rootName);
+    // 見出しとタブ題はフロア名(設定値)で、フォルダ名からは作らない。右パネルのフォルダ名は exLoad が更新する
     exLoad('');
     if (!j.saved) $('#ex-path').textContent += '(保存できなかったため、再起動すると元に戻ります)';
   } catch { $('#ex-pk-note').textContent = 'サーバーに繋がっていません'; } finally { pkBusy = false; $('#ex-pk-ok').disabled = !pkPath; }

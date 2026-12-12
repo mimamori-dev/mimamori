@@ -131,3 +131,45 @@ test('スマホ(遠隔)向けの状態にも pending と listening だけが載�
     assert.ok(!buf.includes('秘密の中身'));
   } finally { await s.close(); }
 });
+
+test('保存先を自分だけに絞れないときは、ファイルに残す本文を先頭200字に切る', () => {
+  const file = path.join(newData(), 'inbox', 'x.json');
+  const long = 'あ'.repeat(500);
+  const calls = [];
+  const ng = createInbox({ file, restrictDir: (d) => { calls.push(d); return false; } });
+  ng.enqueue(long); ng.enqueue('二つ目');
+  assert.equal(calls.length, 1, '絞る処理は最初の保存で1回だけ');
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8')).items;
+  assert.equal([...saved[0].text].length, 200);
+  const fileOk = path.join(newData(), 'inbox', 'y.json');
+  createInbox({ file: fileOk, restrictDir: () => true }).enqueue(long);
+  assert.equal([...JSON.parse(fs.readFileSync(fileOk, 'utf8')).items[0].text].length, 500, '絞れたときは切らない');
+});
+
+test('WT-06: ack= を付ける待ち受けは、応答を受け取った直後に切れても指示が失われない(次の待ち受けに同じ id で渡る)。ack が来れば消える', async () => {
+  const data = newData();
+  const s = await start(data);
+  try {
+    await postI(s, '直後に落ちる');
+    const got = JSON.parse((await next(s, '&ack=')).text);
+    // 応答は書き終えたが確認(ack)が来ていない: ファイルにも残る
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(JSON.parse(fs.readFileSync(files(data)[0], 'utf8')).items.length, 1);
+    const again = await next(s, '&ack=');
+    assert.equal(again.status, 200);
+    assert.equal(JSON.parse(again.text).id, got.id);
+    assert.equal((await next(s, `&ack=${got.id}`)).status, 204, 'ack が来れば戻さない');
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(JSON.parse(fs.readFileSync(files(data)[0], 'utf8')).items.length, 0);
+  } finally { await s.close(); }
+});
+
+test('WT-06: ack= を付けない待ち受け(古い版)は、従来どおり書き終えたら消える', async () => {
+  const data = newData();
+  const s = await start(data);
+  try {
+    await postI(s, '古い待ち受け');
+    assert.equal((await next(s)).status, 200);
+    assert.equal((await next(s)).status, 204);
+  } finally { await s.close(); }
+});

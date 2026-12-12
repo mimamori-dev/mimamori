@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 const src = readFileSync(new URL('../public/attention.js', import.meta.url), 'utf8');
 
-function boot({ perm = 'granted', noNotification = false } = {}) {
+function boot({ perm = 'granted', noNotification = false, activated = false } = {}) {
   const els = {};
   const mk = (id) => (els[id] = { id, hidden: false, textContent: '', listeners: {}, classList: { toggle() {} }, setAttribute() {}, addEventListener(t, f) { this.listeners[t] = f; }, querySelector: (s) => els[`${id}${s}`] ?? (els[`${id}${s}`] = { textContent: '' }) });
   ['attn', 'attn-sound', 'attn-notify', 'attn-hint'].forEach(mk);
@@ -22,6 +22,7 @@ function boot({ perm = 'granted', noNotification = false } = {}) {
   const lst = {};
   const g = { addEventListener: (t, f) => { lst[t] = f; }, document, EventSource: ES, AudioContext: AC, localStorage: { getItem: () => null, setItem() {} }, matchMedia: () => ({ matches: false }), focus() {}, setTimeout, setInterval: (f) => { timers.push(f); return timers.length; }, clearInterval() {}, encodeURIComponent };
   if (!noNotification) g.Notification = N;
+  if (activated) g.navigator = { userActivation: { hasBeenActive: true } };
   g.window = g;
   // attention.js は mountAttention(scope) を export するモジュール。テストでは export を外して、偽の scope で呼ぶ
   g.scope = { on: (t, e, f) => t.addEventListener(e, f), onDispose: (f) => { g.disposers.push(f); }, globals: { window: g, document, setInterval: g.setInterval, setTimeout: g.setTimeout, requestAnimationFrame() {} } };
@@ -84,4 +85,13 @@ test('通知音: クリック前は鳴らさず、クリック後は新着の1�
   assert.equal(t.beeps(), 2);
   t.push({ decisions: [dec('d1', 'x'), dec('d2', 'y')] });
   assert.equal(t.beeps(), 2);
+});
+
+test('NT-02: フロアに入り直して(mount し直して)クリックが来なくても、ページが操作済みなら新着で鳴る', () => {
+  const t = boot({ activated: true });
+  t.push({ decisions: [] });
+  t.push({ decisions: [dec('d1', 'x')] });
+  assert.equal(t.beeps(), 2);
+  t.push({ decisions: [dec('d1', 'x'), dec('d2', 'y')] });
+  assert.equal(t.beeps(), 4);
 });

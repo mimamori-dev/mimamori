@@ -1,6 +1,7 @@
 // スマホ(縦画面)用: 担当リスト(誰が何をしているか)・接続待ちの説明・オフィスのタップ拡大。
 // 3D の絵は小さく文字が読めないので、同じ内容を文字で先に出す。PC では CSS で隠れる。
 import { redactText } from '/shared/redact.mjs';
+import { progressModel } from './progress-view.js';
 
 // フロアに入るたびに呼ぶ。lite(スマホ)では3Dを作らないので、拡大の部品は付けない
 export function mountMobile(scope, { lite = false } = {}) {
@@ -37,6 +38,14 @@ function render(sn) {
     li.append(head);
     const b = safe(m.bubble);
     if (b && s !== 'idle') { const p = document.createElement('p'); p.className = 'm-say'; p.textContent = b; li.append(p); }
+    if (s === 'working') { // 数字だけ(やることの文は出さない)。一覧が無い作業は「進行中」
+      const pm = progressModel(m.progress, { own: false });
+      const pg = document.createElement('div'); pg.className = 'm-pg';
+      if (pm.kind === 'pct') { const bar = document.createElement('i'); bar.className = 'm-pg-bar'; bar.style.setProperty('--pct', `${pm.pct}%`); pg.append(bar); }
+      const t = document.createElement('b'); t.textContent = pm.label; pg.append(t);
+      if (pm.eta) { const e = document.createElement('span'); e.textContent = pm.eta; pg.append(e); }
+      li.append(pg);
+    }
     return li;
   }));
 }

@@ -7,7 +7,7 @@ import { startServer } from '../office-server.mjs';
 import { createState, replaceRoster, snapshot as snapshotAny } from '../lib/state.mjs';
 // 既定は遠隔向け(本文を出さない)。このテストは PC の画面に出る内容を見るので local にする
 const snapshot = (s, n = Date.now(), o = {}) => snapshotAny(s, n, { local: true, ...o });
-import { THEME_IDS, parseFrontmatter, readAgentDefs, rosterFromFolder, nameMembers, sameFolder } from '../lib/roster-from-folder.mjs';
+import { ROLE_MAX, THEME_IDS, parseFrontmatter, readAgentDefs, rosterFromFolder, nameMembers, sameFolder } from '../lib/roster-from-folder.mjs';
 
 const mk = () => fs.mkdtempSync(path.join(os.tmpdir(), 'office-roster-'));
 const agent = (root, file, fm, body = '本文は読まない') => {
@@ -203,5 +203,39 @@ test('見立て: 既定は it。引数 > OFFICE_THEME > 名簿の theme の順�
     const prev = process.env.OFFICE_THEME;
     process.env.OFFICE_THEME = 'idol';
     try { assert.equal(rosterFromFolder(d, BASE).company, 'AIプロダクション'); } finally { if (prev === undefined) delete process.env.OFFICE_THEME; else process.env.OFFICE_THEME = prev; }
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test('ユーザー全体の担当(userAgentsDir)の name・description だけを名簿に入れる。長い役職名は省略記号で切り、本文は読まない', () => {
+  const d = mk();
+  const u = mk();
+  try {
+    fs.writeFileSync(path.join(u, 'user-a.md'), '---\nname: user-a\ndescription: とてもとてもとても長い役職名の担当。説明\n---\nSECRET-BODY\n');
+    fs.writeFileSync(path.join(u, 'tool-a.md'), '---\nname: tool-a\ndescription: ユーザー側の別説明\n---\n');
+    agent(d, 'tool-a.md', 'name: tool-a\ndescription: 道具Aの担当。詳しい説明');
+    const r = rosterFromFolder(d, BASE, { keepNames: true, userAgentsDir: u });
+    const a = r.members.find((m) => m.type === 'user-a');
+    assert.ok(a, 'ユーザー全体の担当が入る');
+    assert.equal([...a.name].length, ROLE_MAX);
+    assert.ok(a.name.endsWith('…'));
+    assert.equal(r.members.find((m) => m.type === 'tool-a').name, '道具Aの担当', '同じ名前はプロジェクトの定義が先');
+    assert.ok(!JSON.stringify(r).includes('SECRET-BODY'));
+    assert.equal(rosterFromFolder(d, BASE, { keepNames: true }).members.some((m) => m.type === 'user-a'), false, '指定が無ければ読まない');
+  } finally { fs.rmSync(d, { recursive: true, force: true }); fs.rmSync(u, { recursive: true, force: true }); }
+});
+
+test('開発部・調査部があふれたら、使われていない別の部署の席(seat は元のまま)へ入れる。それも無ければ座らせない', () => {
+  const d = mk();
+  try {
+    const base = { company: 'b', members: [...BASE.members, { type: 'v1', nickname: 'x', name: 'v1', dept: '検証部', color: '#111' }, { type: 'v2', nickname: 'y', name: 'v2', dept: '検証部', color: '#222' }] };
+    for (let i = 1; i <= 8; i++) agent(d, `t${i}.md`, `name: t${i}\ndescription: 担当${i}`);
+    const r = rosterFromFolder(d, base, { keepNames: true });
+    const t = (n) => r.members.find((m) => m.type === n);
+    for (const n of ['t1', 't2', 't3', 't4']) assert.ok(t(n)?.dept === 'dev' || t(n)?.dept === 'research', n); // 席が dev3 + research(general-purpose 込みで1)
+    const moved = r.members.filter((m) => m.seat);
+    assert.ok(moved.length >= 1);
+    for (const m of moved) assert.ok(['report-writer', 'v1', 'v2'].includes(m.seat), '元の席の id');
+    assert.equal(new Set(moved.map((m) => m.seat)).size, moved.length, '席は重ならない');
+    assert.ok(r.members.length < 1 + 1 + 8 + 1, '入りきらない分は座らせない');
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });

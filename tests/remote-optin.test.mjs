@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { startTestServer } from './helpers.mjs';
+import { startTestServer, openSse, OWN } from './helpers.mjs';
 import { isRemoteEnabled, startRemoteWatcher, resolveRemoteDir } from '../lib/remote-config.mjs';
 
 // 公開版では遠隔(スマホ)は既定で無効。OFFICE_REMOTE=1 のときだけ有効にする
@@ -138,4 +138,27 @@ test('remote-rotate は作成先のパスを出し、合言葉は出さない', 
   assert.equal(r.status, 0);
   assert.ok(r.stdout.includes(redactPaths(path.join(d, 'remote.json')))); // 画面録画にユーザー名入りのパスを出さない
   assert.ok(!r.stdout.includes(JSON.parse(fs.readFileSync(path.join(d, 'remote.json'), 'utf8')).token));
+});
+
+test('QR は遠隔の状態が変わってから60秒だけ snapshot に載り、過ぎたら載らない(/remote-info では取れる)', async () => {
+  const d = fs.mkdtempSync(path.join(dir, 'qr-'));
+  let t0 = 1_000_000;
+  const s = await startTestServer({ port: 0, allowedRoot: dir, remoteAllowed: true, now: () => t0 });
+  const log = console.log;
+  console.log = () => {};
+  try {
+    const w = startRemoteWatcher(s, d, { env: { OFFICE_REMOTE: '1' }, findIp: () => '127.0.0.1', port: 0 });
+    assert.equal(await w.first, true);
+    clearInterval(w);
+    const snapRemote = async () => { const c = await openSse(s, { headers: OWN }); try { return (await c.snapshot()).remote; } finally { c.close(); } };
+    assert.match((await snapRemote()).qrSvg ?? '', /^<svg/, '状態が変わった直後は載る');
+    t0 += 61_000;
+    assert.equal((await snapRemote()).qrSvg, null, '60秒過ぎたら載らない');
+    const info = await (await fetch(`http://127.0.0.1:${s.port}/remote-info`, { headers: OWN })).json();
+    assert.match(info.qrSvg, /^<svg/, 'ボタン(/remote-info)では取れる');
+    assert.match((await snapRemote()).qrSvg ?? '', /^<svg/, '取った直後から60秒は載る');
+  } finally {
+    console.log = log;
+    await s.close();
+  }
 });

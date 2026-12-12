@@ -242,7 +242,8 @@ test('設定: フロア名・社名は画面の Cookie と同一オリジンが�
     f.close();
     const files = fs.readdirSync(path.join(dataDir, 'floors'));
     assert.equal(files.length, 2, 'フロアごとに別のファイル(1つの project.json を共有しない)');
-    for (const x of files) assert.ok(!/real-folder-name|other-one|[A-Za-z]:[\\/]/.test(fs.readFileSync(path.join(dataDir, 'floors', x), 'utf8')), '保存ファイルにフォルダ名・パスを入れない');
+    // 場所は root の項目にだけ持つ(再起動のあとに階を戻すため。dataDir の中だけ)。ほかの項目(名前・番号・色)にフォルダ名・パスを入れない
+    for (const x of files) assert.ok(!/real-folder-name|other-one|[A-Za-z]:[\\/]/.test(JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(dataDir, 'floors', x), 'utf8')), root: '' })), '保存ファイルの root 以外にフォルダ名・パスを入れない');
     assert.equal((await post('/floor-settings?floor=nonexistent', { name: '企画部' }, same)).status, 404);
     // 付けた名前を空欄で外すと、ビルの名前も架空の名前に戻る
     assert.equal((await post(`/floor-settings?floor=${fa}`, { name: '' }, same)).status, 200);
@@ -303,7 +304,8 @@ test('デモ: 架空の3フロアが同時に動く。実際のイベントは�
 
 test('デモ: 動きに応じてトークン量と金額の目安が増え続け(次の指示でも減らない)、利用枠は全フロア同じ値', async () => {
   await withServer(async (s) => {
-    const tok = async () => (await get(s, '/building')).json.bar;
+    const tok = async () => (await get(s, '/building', OWN)).json.bar; // 金額は自分用の表示だけ(撮影・スマホは null)
+    assert.equal((await get(s, '/building')).json.bar.jpy, null, '撮影モードには金額を出さない');
     assert.equal((await tok()).tokensTotal, 0);
     s.demoIngest('demo-1', { ts: Date.now(), kind: 'tool', toolName: 'Edit' });
     await sleep(40);
