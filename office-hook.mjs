@@ -56,20 +56,19 @@ async function ensureServerAndBrowser() {
 }
 
 try {
-  const input = JSON.parse(await readStdin());
-  // 静的 import だと describe.mjs の構文エラーで終了コード1になるので、ここで読んで失敗も握りつぶす
-  const { toOfficeEvent } = await import('./lib/describe.mjs');
-  const built = toOfficeEvent(input, Date.now());
-  // 発信元の照合用に宣言と cwd を足す(サーバーが、cwd・transcript から導いたプロジェクトと食い違えば捨てる)。認証情報らしい文字列は送る前に伏せる
-  const { sanitizeEvent } = await import('./lib/guard.mjs');
-  const ev = built ? sanitizeEvent({ ...built, ...(projectArg ? { project: projectArg } : {}), ...(typeof input.cwd === 'string' ? { cwd: input.cwd } : {}) }) : null;
+  const raw = await readStdin();
+  const input = JSON.parse(raw);
+  // 静的 import だと lib の構文エラーで終了コード1になるので、ここで読んで失敗も握りつぶす。
+  // 送る本体は lib の共通関数で作る(宣言・cwd・起動場所・会話の鍵・重複の見分け。サーバーが cwd・transcript から導いた階と食い違えば捨てる)。認証情報らしい文字列は送る前に伏せる
+  const { buildHookEvent } = await import('./lib/hook-payload.mjs');
+  const ev = buildHookEvent(input, { now: Date.now(), project: projectArg, raw, env: process.env });
   if (ev) {
     if (ev.kind === 'session_start') await ensureServerAndBrowser();
     await fetch(`${base}/event`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(ev),
-      signal: AbortSignal.timeout(500),
+      signal: AbortSignal.timeout(1500), // 500ms だと混雑時に合図が捨てられ、作業中が出なかった(12/19)
     });
   }
 } catch { /* 送れなくても作業は続ける */ }

@@ -43,11 +43,13 @@ async function withFake(fn) {
 }
 const item = { title: '報告', path: file };
 
-test('指定なしは /deliverable のまま(従来どおり)', async () => {
+// 階の指定が無いときは、作業フォルダ(cwd)をサーバーに送って階を決めさせる(設計書 floor-design.md 11章。demo には落とさない)
+const byCwd = `/deliverable?cwd=${encodeURIComponent(process.cwd())}`;
+test('階の指定が無いときは、作業フォルダ(cwd)を送る', async () => {
   await withFake(async (port, seen) => {
     const r = await runTool(port, item);
     assert.equal(r.code, 0, r.err);
-    assert.deepEqual(seen, ['/deliverable']);
+    assert.deepEqual(seen, [byCwd]);
   });
 });
 
@@ -81,14 +83,14 @@ test('おかしな値(長すぎ・記号・制御文字・文字以外)は登録
     const r = await runTool(port, { ...item, project: '' });
     assert.equal(r.code, 0);
     assert.equal(r.err, '');
-    assert.deepEqual(seen, ['/deliverable']);
+    assert.deepEqual(seen, [byCwd]);
   });
 });
 
 test('実サーバー: 既定のフロア/存在しないフロア(404でも落ちず終了コード1、パスは出さない)', async () => {
   const s = await startTestServer({ port: 0, allowedRoot: base, treeRoot: root, openMinIntervalMs: 0 });
   try {
-    const ok = await runTool(s.port, item);
+    const ok = await runTool(s.port, item, { OFFICE_PROJECT: 'demo' });
     assert.equal(ok.code, 0, ok.err);
     assert.match(ok.out, /^\[成果物 id=.+\]\n$/);
     const none = await runTool(s.port, item, { OFFICE_PROJECT: 'no-such-floor' });

@@ -250,7 +250,7 @@ test('31件目の登録は拒まず、確認済みの古いものから削る(�
 
 function runTool(port, stdin) {
   return new Promise((resolve) => {
-    const p = spawn(process.execPath, [path.join(here, '..', 'tools', 'post-deliverable.mjs')], { env: { ...process.env, OFFICE_PORT: String(port) }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const p = spawn(process.execPath, [path.join(here, '..', 'tools', 'post-deliverable.mjs')], { env: { ...process.env, OFFICE_PORT: String(port), OFFICE_PROJECT: 'demo' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let out = '';
     let err = '';
     p.stdout.on('data', (d) => { out += d; });

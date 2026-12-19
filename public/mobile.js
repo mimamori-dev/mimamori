@@ -17,8 +17,24 @@ const list = $('#m-list');
 // 接続が遅いときに空に見えないよう、待っている間の説明を出す
 const wait = setTimeout(() => { if (!got) sum.textContent = 'まだ状態を受け取れていません。サーバーが動いているか確認して、少し待ってください(自動でつなぎ直します)'; }, 8000);
 
+// 前の部長(引退)。席には座らせない。名簿(スマホの担当リスト・PC の待機の欄)の下に、小さく1行だけ出す
+const RETIRED_MAX = 3;
+const fmtRetired = (ts) => { const d = new Date(ts); return Number.isFinite(d.getTime()) ? `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : ''; };
+function renderRetired(sn) {
+  const rs = (Array.isArray(sn.retiredBosses) ? sn.retiredBosses : []).filter((r) => r && typeof r.nickname === 'string').slice().sort((a, b) => (Number(b.retiredAt) || 0) - (Number(a.retiredAt) || 0));
+  const hosts = [[$('#m-roster'), null], [$('#board .col[data-col="idle"]'), null]];
+  for (const [host] of hosts) {
+    if (!host) continue;
+    let p = host.querySelector(':scope > .retired-boss');
+    if (!rs.length) { p?.remove(); continue; }
+    if (!p) { p = document.createElement('p'); p.className = 'retired-boss'; host.append(p); }
+    const parts = rs.slice(0, RETIRED_MAX).map((r) => `${safe(r.nickname)}(${fmtRetired(r.retiredAt)})`);
+    p.textContent = `前の部長(引退): ${parts.join('、')}${rs.length > RETIRED_MAX ? ` ほか${rs.length - RETIRED_MAX}人` : ''}`;
+  }
+}
 function render(sn) {
   got = true; clearTimeout(wait);
+  renderRetired(sn);
   const ms = (sn.members ?? []).filter((m) => m && m.seat);
   if (!ms.length) { sum.textContent = '担当の名簿がまだありません'; list.replaceChildren(); return; }
   const n = (k) => ms.filter((m) => m.status === k).length;
@@ -32,14 +48,14 @@ function render(sn) {
     const head = document.createElement('div'); head.className = 'm-head';
     const dot = document.createElement('i'); dot.className = 'm-dot';
     const nm = document.createElement('b'); nm.textContent = safe(m.nickname || m.name);
-    const role = document.createElement('span'); role.className = 'm-role'; role.textContent = safe(m.role || '');
+    const role = document.createElement('span'); role.className = 'm-role'; role.textContent = safe(m.extType || m.role || '');
     const st = document.createElement('em'); st.className = 'm-st'; st.textContent = (ST[s] ?? ST.idle)[0];
     head.append(dot, nm, role, st);
     li.append(head);
     const b = safe(m.bubble);
     if (b && s !== 'idle') { const p = document.createElement('p'); p.className = 'm-say'; p.textContent = b; li.append(p); }
     if (s === 'working') { // 数字だけ(やることの文は出さない)。一覧が無い作業は「進行中」
-      const pm = progressModel(m.progress, { own: false });
+      const pm = progressModel(m.progress, { own: false, state: m.progressState, workedMin: m.workedMin, estimate: m.etaEstimate });
       const pg = document.createElement('div'); pg.className = 'm-pg';
       if (pm.kind === 'pct') { const bar = document.createElement('i'); bar.className = 'm-pg-bar'; bar.style.setProperty('--pct', `${pm.pct}%`); pg.append(bar); }
       const t = document.createElement('b'); t.textContent = pm.label; pg.append(t);

@@ -103,6 +103,19 @@ test('projects: 実際の projects/ は demo(従来の roster.json と同一・�
   assert.deepEqual(reg.get('apps').roster.members.map((m) => m.type), ['bucho']);
 });
 
+test('projects: keepOwnRoot なら、defaultRoot(基準フォルダ)で demo の根を差し替えない', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proj-keep-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'demo'));
+    fs.writeFileSync(path.join(dir, 'demo', 'project.json'), JSON.stringify({ id: 'demo', name: 'd', root: path.join(dir, 'own') }));
+    fs.writeFileSync(path.join(dir, 'demo', 'roster.json'), JSON.stringify({ company: 'c', members: [] }));
+    const args = { projectsDir: dir, legacyRosterPath: path.join(officeDir, 'roster.json'), defaultRoot: path.join(dir, 'other') };
+    assert.equal(loadProjects(args).get('demo').root, path.join(dir, 'other'), '従来(非 strict)は差し替える');
+    assert.equal(loadProjects({ ...args, keepOwnRoot: true }).get('demo').root, path.join(dir, 'own'));
+    assert.equal(loadProjects({ ...args, projectsDir: path.join(dir, 'none'), keepOwnRoot: true }).get('demo').root, null);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('projects: projects/ が無ければ従来の roster.json から demo だけ作る(互換)', () => {
   const reg = loadProjects({ projectsDir: path.join(base, 'no-such-dir'), legacyRosterPath: path.join(officeDir, 'roster.json'), defaultRoot: base });
   assert.deepEqual([...reg.keys()], [DEFAULT_PROJECT]);
@@ -121,13 +134,13 @@ test('projects: 壊れた1件・id とフォルダ名の不一致・不正な id
   assert.ok(reg.has('demo') && reg.has('apps')); // 利用者が new-project で足した分があっても通る
 });
 
-test('projects: transcript のフォルダ名は、ルートの名前か、- に続くサブフォルダ名だけがそのプロジェクトのもの', () => {
+test('projects: transcript のフォルダ名は、ルートの変換名と完全に一致するものだけがそのプロジェクトのもの(前方一致は廃止)', () => {
   const root = path.join(base, 'a b', '日本');
   const name = claudeDirName(root);
   assert.match(name, /^[A-Za-z0-9-]+$/);
   const cl = path.join(base, 'cl');
   assert.equal(transcriptInProject(cl, root, path.join(cl, name, 's.jsonl')), true);
-  assert.equal(transcriptInProject(cl, root, path.join(cl, name + '-sub', 's.jsonl')), true);
+  assert.equal(transcriptInProject(cl, root, path.join(cl, name + '-sub', 's.jsonl')), false, '前方一致は廃止(設計書 1章)');
   assert.equal(transcriptInProject(cl, root, path.join(cl, name + 'x', 's.jsonl')), false);
   assert.equal(transcriptInProject(cl, root, path.join(cl, 'other', 's.jsonl')), false);
   assert.equal(transcriptInProject(cl, root, path.join(cl, '..', name, 's.jsonl')), false);

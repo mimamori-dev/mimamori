@@ -9,7 +9,7 @@ import { createState, replaceRoster, resetWorkState, applyEvent, snapshot, seatO
 import { createInbox, validText, BODY_MAX as INSTRUCTION_BODY_MAX } from './lib/inbox.mjs';
 import { createFloor } from './lib/floor.mjs';
 import { createEgress } from './lib/egress.mjs';
-import { createFloorRegistry, FLOOR_NAME_HINT, COMPANY_HINT, DEFAULT_COMPANY } from './lib/floor-registry.mjs';
+import { createFloorRegistry, stowDaysFromEnv, FLOOR_NAME_HINT, COMPANY_HINT, DEFAULT_COMPANY } from './lib/floor-registry.mjs';
 import { summarize, createDailyTracker } from './lib/building.mjs';
 import { publicBuilding, publicDaily, publicTimeline, shootMaskBuilding, shootMaskDaily, shootMaskTimeline } from './lib/building-view.mjs';
 import { shorten, clipInstruction, promptText, isInternalPrompt } from './lib/describe.mjs';
@@ -17,21 +17,25 @@ import { createUsageMeter } from './lib/usage-meter.mjs';
 import { createCommandRunner, defaultCommands } from './lib/commands.mjs';
 import { listTree } from './lib/tree.mjs';
 import { rosterFromFolder, sameFolder } from './lib/roster-from-folder.mjs';
+import { configureBossOverride } from './lib/boss-override.mjs';
 import { browseDirs, displayBrowse, expandHome, checkRootChoice, loadRootOverrides, saveRootOverride } from './lib/folders.mjs';
 import { createTalkReader } from './lib/talk.mjs';
 import { createEstimates } from './lib/estimates.mjs';
-import { createApprovals, readApprovalEnabled } from './lib/approval.mjs';
+import { createApprovals, readApprovalEnabled, classify } from './lib/approval.mjs';
 import { checkDeliverablePath, openWithDefaultApp, revealInFolder, KINDS } from './lib/deliverables.mjs';
 import { loadSns, saveSns } from './lib/sns-store.mjs';
 import { sanitizeEvent } from './lib/guard.mjs';
 import { createRedactor, nameCheckTerms, redactText, clipRedacted } from './lib/redact.mjs';
 import { readEvaluations, latestByTarget, bossReport, reviewSummary, reviewTargets, reviewerLabel } from './lib/evaluations.mjs';
+import { cachedReader, readTailscale, tailscaleView } from './lib/tailscale.mjs';
+import { readMeetings, toOwnView as meetingsOwnView } from './lib/meetings.mjs';
 import { createRefs, maskTree, maskBrowse } from './lib/view-mask.mjs';
 import { publicMessage, publicJson, publicEstimate, createViewPolicy, toolKindOf } from './lib/public-view.mjs';
 import { readAgentDefs, userAgentsDirOf } from './lib/roster-from-folder.mjs';
 import { DEFAULT_PROJECT, loadProjects, transcriptInProject, projectsFromOrigin } from './lib/projects.mjs';
 import { createTts, TTS_TEXT_MAX, TTS_BODY_MAX } from './lib/tts.mjs';
 import { createVoicevoxLauncher } from './lib/voicevox-launcher.mjs';
+import { assertPortAllowed } from './lib/port-guard.mjs';
 import { isRemoteEnabled, startRemoteWatcher, findTailscaleIp } from './lib/remote-config.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -85,10 +89,12 @@ const cookieOf = (req, name) => {
 // 「投稿済みにする」から掲示板のカードが自動で消えるまでの猶予(この間は「未投稿に戻す」で取り消せる)
 export const SNS_POSTED_GRACE_MS = 3 * 60 * 1000;
 
-export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(os.homedir(), '.claude', 'projects'), now = Date.now, waitMaxSec = 30, assignBubbleMs = 2500, treeRoot = PROJECT_ROOT, commands = null, commandTimeoutMs = 30_000, decisionGraceMs = 5000, deliverableGraceMs = 5000, snsPostedGraceMs = SNS_POSTED_GRACE_MS, openMinIntervalMs = 1000, opener = openWithDefaultApp, revealer = revealInFolder, projectsDir = process.env.OFFICE_PROJECTS_DIR ? path.resolve(process.env.OFFICE_PROJECTS_DIR) : path.join(here, 'projects'), narrowTranscripts = false, snsFile = path.join(DATA_DIR, 'sns-queue.json'), estimatesFile = path.join(DATA_DIR, 'estimates.jsonl'), rootsFile = treeRoot === PROJECT_ROOT ? path.join(DATA_DIR, 'project-roots.json') : null, remoteAllowed = isRemoteEnabled(), extDir = process.env.OFFICE_EXT_DIR || null, voicevoxUrl = 'http://127.0.0.1:50021', voicevoxLauncher = null, ttsTimeoutMs = 30_000, approvalConfigFile = process.env.OFFICE_APPROVAL_CONFIG || path.join(DATA_DIR, 'approval-config.json'), approvalLogFile = path.join(DATA_DIR, 'approvals.jsonl'), approvalTtlMs = 10 * 60 * 1000, approvalGraceMs = 5000, dataDir = null, remoteDir = null, remoteFindIp = findTailscaleIp, remoteListenPort = undefined, timers = { setTimeout, clearTimeout, setInterval, clearInterval }, strictFloors = false, demo = false, evalCheckMs = 5000, maskNames = process.env.OFFICE_MASK_NAMES === '1', showFolderName = process.env.OFFICE_SHOW_FOLDER === '1', userAgentsDir = null } = {}) {
+export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(os.homedir(), '.claude', 'projects'), now = Date.now, waitMaxSec = 30, assignBubbleMs = 2500, treeRoot = PROJECT_ROOT, commands = null, commandTimeoutMs = 30_000, decisionGraceMs = 5000, deliverableGraceMs = 5000, snsPostedGraceMs = SNS_POSTED_GRACE_MS, openMinIntervalMs = 1000, opener = openWithDefaultApp, revealer = revealInFolder, projectsDir = process.env.OFFICE_PROJECTS_DIR ? path.resolve(process.env.OFFICE_PROJECTS_DIR) : path.join(here, 'projects'), narrowTranscripts = false, snsFile = path.join(DATA_DIR, 'sns-queue.json'), estimatesFile = path.join(DATA_DIR, 'estimates.jsonl'), rootsFile = treeRoot === PROJECT_ROOT ? path.join(DATA_DIR, 'project-roots.json') : null, remoteAllowed = isRemoteEnabled(), extDir = process.env.OFFICE_EXT_DIR || null, voicevoxUrl = 'http://127.0.0.1:50021', voicevoxLauncher = null, ttsTimeoutMs = 30_000, approvalConfigFile = process.env.OFFICE_APPROVAL_CONFIG || path.join(DATA_DIR, 'approval-config.json'), approvalLogFile = path.join(DATA_DIR, 'approvals.jsonl'), approvalTtlMs = 10 * 60 * 1000, approvalGraceMs = 5000, dataDir = null, remoteDir = null, remoteFindIp = findTailscaleIp, tailscaleReader = readTailscale, remoteListenPort = undefined, timers = { setTimeout, clearTimeout, setInterval, clearInterval }, strictFloors = false, demo = false, evalCheckMs = 5000, meetCheckMs = 30_000, maskNames = process.env.OFFICE_MASK_NAMES === '1', showFolderName = process.env.OFFICE_SHOW_FOLDER === '1', userAgentsDir = null } = {}) {
+  try { assertPortAllowed({ port }); } catch (e) { return Promise.reject(e); } // 4317 はライブ専用(予約された PC で OFFICE_LIVE=1 が無ければ拒否)
+  configureBossOverride(dataDir); // 部長の上書き(data/bucho-override.json)の置き場。名簿を組む前に決める
   const pricing = readJson('pricing.json');
-  // treeRoot は demo(既定のプロジェクト)のルートを上書きする(テスト用)。ほかのプロジェクトのルートは project.json
-  const registry = loadProjects({ projectsDir, legacyRosterPath: path.join(here, 'roster.json'), defaultRoot: treeRoot });
+  // treeRoot は demo(既定のプロジェクト)のルートを上書きする(テスト用。strictFloors の本番では上書きしない)。ほかのプロジェクトのルートは project.json
+  const registry = loadProjects({ projectsDir, legacyRosterPath: path.join(here, 'roster.json'), defaultRoot: treeRoot, keepOwnRoot: strictFloors });
   // 画面で選んだ基準フォルダ(data/project-roots.json)。いまも使えるフォルダのものだけ、project.json の root より優先する
   // treeRoot を明示した起動(テスト)では、保存済みの選択で上書きしない
   for (const [id, root] of Object.entries(rootsFile ? loadRootOverrides(rootsFile) : {})) {
@@ -103,6 +109,7 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     timeoutMs: commandTimeoutMs,
   });
   let remote = null; // { host, token, allowedHosts, port, server }
+  const tsRead = cachedReader(tailscaleReader, { now });
   // 公開版の遠隔は既定オフ。画面の「スマホで見る」で入れた状態は dataDir の下に保存し、次の起動から最初からオンにする
   const remoteSettingFile = dataDir ? path.join(dataDir, 'remote-setting.json') : null;
   const readRemoteSettingFile = () => { try { const j = JSON.parse(fs.readFileSync(remoteSettingFile, 'utf8')); return j && typeof j === 'object' && !Array.isArray(j) ? j : {}; } catch { return {}; } };
@@ -153,16 +160,18 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     try { return folderCheckRedactor.text(label) === label; } catch { return false; }
   };
   // 担当の定義ファイル名(.claude/agents/<名前>.md)のうち、元の名簿に無いもの。ブラウザへは別名(agent-…)で送る。読み直しは5秒に1回まで
+  // 表示名は「担当1」「担当2」…の通し番号。初めて見た順に振り、同じ名前は同じ番号(定義名の hash を画面に出さない)
   const agentNameCache = new Map();
+  const agentSeq = new Map();
   const foreignAgentNames = () => {
-    const out = new Set();
+    const out = new Map();
     for (const i of registry.values()) {
       if (!i.root) continue;
       const c = agentNameCache.get(i.root);
       let names = c && now() - c.at < 5000 ? c.names : null;
       if (!names) { try { names = readAgentDefs(i.root, { userAgentsDir }).map((d) => d.name); } catch { names = []; } agentNameCache.set(i.root, { at: now(), names }); }
       const known = new Set([...(i.baseRoster ?? i.roster)?.members ?? []].map((m) => m.type));
-      for (const n of names) if (!known.has(n)) out.add(n);
+      for (const n of names) if (!known.has(n)) { if (!agentSeq.has(n)) agentSeq.set(n, `担当${agentSeq.size + 1}`); out.set(n, agentSeq.get(n)); }
     }
     return out;
   };
@@ -266,27 +275,48 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
       } catch { if (!res.headersSent) res.writeHead(400); res.end(); }
     });
   }
-  function handleApproval(req, res, p, isRemote) {
+  // 道具(tools/*.mjs)が送った場所(cwd)から階を決める。階の指定(?floor=)があればそれ。無ければ場所。どちらも無ければ、本番(strict)は決められない
+  // 戻り: { floor } か { reason }(理由つきで断る。demo に落とさない・黙って捨てない。設計書 floor-design.md 11章)
+  function floorOfTool(url, body = null) {
+    const key = url.searchParams.get('floor') ?? url.searchParams.get('project');
+    if (key !== null) { const f = floorReg.byParam(key); return f ? { floor: f } : { reason: '指定された階がありません' }; }
+    const place = url.searchParams.get('cwd') ?? (typeof body?.cwd === 'string' ? body.cwd : null);
+    if (place !== null) return floorReg.floorOfToolPlace(place);
+    return strictFloors ? { reason: '階の指定も作業フォルダ(cwd)もありません' } : { floor: floorReg.byParam(DEFAULT_PROJECT) };
+  }
+  const refuseFloor = (res, reason) => { toolJson(res, 409, { error: 'floor', reason: `階を決められませんでした: ${reason}` }); };
+  function handleApproval(req, res, p, isRemote, url) {
     // 部長(post-approval.mjs)がカードを出す。画面の操作ではないので Origin は付かない(付いていたら他サイトとして断る)
     if (p === '/approval') {
       if (crossSite(req) || req.headers.origin !== undefined) { res.writeHead(403); res.end(); return; }
       if (!approvalOn()) { toolJson(res, 409, { error: 'disabled' }); return; }
       readApprovalBody(req, res, (b) => {
-        const r = approvals.create({ command: b.command, note: b.note, checks: b.checks });
+        // 会話(sid)が階に結び付いていれば、/approval-check と同じ階にカードを置く(部長が別の worktree に cd しても、承認が別の階に行かない)。階の明示(?floor=)があればそれが先
+        const hasKey = url.searchParams.get('floor') !== null || url.searchParams.get('project') !== null;
+        const bound = !hasKey && typeof b.sid === 'string' ? floorReg.floorOfSid(b.sid) : null;
+        const t = bound ? { floor: bound } : floorOfTool(url, b);
+        if (!t.floor) { refuseFloor(res, t.reason); return; }
+        const r = approvals.create({ command: b.command, note: b.note, checks: b.checks, floorId: t.floor.info.id, sid: typeof b.sid === 'string' ? b.sid : null, launch: url.searchParams.get('cwd') ?? (typeof b.cwd === 'string' ? b.cwd : null) });
         if (r.error === 'bad') { res.writeHead(400); res.end(); return; }
         if (r.error === 'full') { res.writeHead(429); res.end(); return; }
+        floorReg.markActive(t.floor);
         toolJson(res, 201, { id: r.id });
         pushApprovals();
       });
       return;
     }
-    // hook(office-approval-gate.mjs)の照会。実行されるコマンド全文を受け、指紋はこちらで作る
+    // hook(office-approval-gate.mjs)の照会。実行されるコマンド全文を受け、指紋はこちらで作る。階は hook の入力の sid・起動場所・cwd から、合図(/event)と同じ決まりで決める
     if (p === '/approval-check') {
       if (req.headers.origin !== undefined) { res.writeHead(403); res.end(); return; }
       if (!approvalOn()) { toolJson(res, 200, { result: 'pass', off: true }); return; }
       readApprovalBody(req, res, (b) => {
         if (typeof b.command !== 'string') { res.writeHead(400); res.end(); return; }
-        const r = approvals.check(b.command);
+        const fl = strictFloors
+          ? floorReg.resolveFloor({ cwd: typeof b.cwd === 'string' ? b.cwd : undefined, launchDir: typeof b.launchDir === 'string' ? b.launchDir : undefined, sid: typeof b.sid === 'string' ? b.sid : undefined, agentId: typeof b.agentId === 'string' ? b.agentId : undefined })
+          : { floor: (typeof b.cwd === 'string' ? floorReg.floorOfToolPlace(b.cwd).floor : null) ?? floorReg.byParam(DEFAULT_PROJECT) }; // /approval と同じ階の決め方(カードと照会が別の階にならない)
+        // 階を決められないときは、承認済みかを確かめようがない。重い操作は止め、そうでなければ通す
+        if (!fl.floor) { toolJson(res, 200, classify(b.command).heavy ? { result: 'deny', reason: '階(どのプロジェクトの承認か)を決められないため、重い操作は実行できません' } : { result: 'pass' }); return; }
+        const r = approvals.check(b.command, fl.floor.info.id);
         toolJson(res, 200, r);
         if (approvals.take()) pushApprovals();
       });
@@ -297,9 +327,12 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     if (why) { approvals.logRefused(`gate-${why}`); res.writeHead(403); res.end(); return; }
     if (!approvalOn()) { json(res, 409, { error: 'disabled' }); return; }
     const action = { '/approve-step': 'proceed', '/approve-confirm': 'grant', '/approve-cancel': 'deny' }[p];
+    // 画面の操作は、表示中の階のキー(?floor=)が必須(本番)。無い・知らない・カードの階と違うときは断る。既定の階(demo)へは送らない
+    const shown = url.searchParams.has('floor') || url.searchParams.has('project') ? floorReg.byParam(url.searchParams.get('floor') ?? url.searchParams.get('project')) : strictFloors ? null : floorReg.byParam(DEFAULT_PROJECT);
+    if (!shown) { json(res, url.searchParams.has('floor') || url.searchParams.has('project') ? 404 : 400, { error: 'floor-required' }); return; }
     readApprovalBody(req, res, (b) => {
       if (typeof b.id !== 'string') { res.writeHead(400); res.end(); return; }
-      const r = approvals.act(b.id, action, { word: b.word });
+      const r = approvals.act(b.id, action, { word: b.word, floorId: shown.info.id });
       if (r.error === 'notfound') { res.writeHead(404); res.end(); return; }
       if (r.error === 'conflict') { res.writeHead(409); res.end(); return; }
       if (r.error === 'word') { json(res, 400, { error: 'word' }); return; }
@@ -506,7 +539,8 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
   const evalCache = new Map(); // フロアの id -> { root, checkedAt, sig, value }
   // 自分用の表示に出す文は、読み込んだときに伏せ字の共通関数を通して短くする(出口の伏せ字はその上の保険)
   const evalText = (s, n) => (typeof s === 'string' && s ? clipRedacted(redactText(clipRedacted(s.replace(/\s+/g, ' ').trim(), n * 4)).trim(), n) : '');
-  const evalEntry = (e) => (e ? { time: e.time, scores: Object.fromEntries(Object.entries(e.scores).map(([k, v]) => [evalText(k, 20), v])), total: e.total, good: evalText(e.good, 300), improve: evalText(e.improve, 300), by: evalText(e.by, 40), task: evalText(e.task, 80) } : null);
+  const evalAdj = (l) => (Array.isArray(l) ? l.map((x) => ({ pts: x.pts, why: evalText(x.why, 120) })) : []);
+  const evalEntry = (e) => (e ? { time: e.time, scores: Object.fromEntries(Object.entries(e.scores).map(([k, v]) => [evalText(k, 20), v])), total: e.total, bonus: evalAdj(e.bonus), penalty: evalAdj(e.penalty), good: evalText(e.good, 300), improve: evalText(e.improve, 300), by: evalText(e.by, 40), task: evalText(e.task, 80) } : null);
   // 評価の target(担当名)を、そのフロアの名簿の席に結ぶ。部長(boss)は bucho。見つからなければ null
   const evalSeatOf = (info, kind, target) => {
     if (kind === 'boss') return 'bucho';
@@ -544,11 +578,58 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     evalCache.set(info.id, { root, checkedAt: t, sig, value });
     return value;
   };
-  const floorCtx = { accountQuota, evaluationsOf, pricing, allowedRoot, estimatesFile, now, waitMaxSec, narrowTranscripts, clients, send, outRedactor, exportRedact, exportSecrets, snsFile, snsPostedGraceMs, openMinIntervalMs, decisionGraceMs, deliverableGraceMs, assignBubbleMs, opener, revealer, approvalOn, approvals, getRemote: () => remote, remoteView, readSmallJson, json, crossSite, isOwn, showFolderName, userAgentsDir, timers,
+  // ---- 役員会議(<フロアのルート>/.mimamori/meetings.jsonl)。評価と同じ読み方: 更新時刻・大きさが変わったときだけ読み直す ----
+  // 自分用の意見・議事録は、読み込むときに伏せ字の共通関数を通す。標準・撮影・スマホは public-view の許可リストが固定文にする
+  const MEET_OWN_MAX = 50;
+  const fileSig = (root, name) => { try { const st = fs.statSync(path.join(root, '.mimamori', name)); return st.isFile() ? `${st.mtimeMs}:${st.size}` : '-'; } catch { return '-'; } };
+  const makeFileCache = (names, build) => {
+    const cache = new Map(); // フロアの id -> { root, checkedAt, sig, value }
+    const read = (info) => {
+      const root = info?.root;
+      if (typeof root !== 'string' || !root) return null;
+      const c = cache.get(info.id);
+      const t = now();
+      if (c && c.root === root && t - c.checkedAt < evalCheckMs) return c.value;
+      const sig = names.map((n) => fileSig(root, n)).join('|');
+      if (c && c.root === root && c.sig === sig) { c.checkedAt = t; return c.value; }
+      let value = null;
+      try { value = build(root); } catch { value = null; }
+      cache.set(info.id, { root, checkedAt: t, sig, value });
+      return value;
+    };
+    read.invalidate = (floorId) => cache.delete(floorId);
+    return read;
+  };
+  const meetingsOf = makeFileCache(['meetings.jsonl'], (root) => {
+    // id・週・時刻は自由な文字列のまま出さない(手で書き換えた行にパスが入っていても、形が合わなければ捨てる・正規の形にそろえる)
+    const list = readMeetings(root).filter((m) => /^[A-Za-z0-9_-]{1,64}$/.test(m.id)).slice(0, MEET_OWN_MAX)
+      .map((m) => ({ ...m, time: new Date(m.t).toISOString(), week: typeof m.week === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(m.week) ? m.week : undefined }));
+    return list.length ? meetingsOwnView(list, { redact: (v) => evalText(v, 600) }) : null;
+  });
+  // 会議・評価のファイルが変わったら、開いている画面へ snapshot を送り直す(会議を送ってすぐ上演できるように)
+  const meetSigs = new Map();
+  const meetDue = new Map(); // 階の id -> 次に調べてよい時刻
+  const meetTick = timers.setInterval(() => {
+    const t = now();
+    for (const f of projects.values()) {
+      const root = f.info?.root;
+      if (typeof root !== 'string' || !root) continue;
+      // 階ごとに meetCheckMs(既定30秒)に1回だけ stat する。3秒ごとに最大32階×2ファイルを調べると、OneDrive 配下では数秒止まるため
+      const due = meetDue.get(f.info.id);
+      if (due !== undefined && t < due && t >= due - meetCheckMs) continue;
+      meetDue.set(f.info.id, t + meetCheckMs);
+      const sig = ['meetings.jsonl', 'evaluations.jsonl'].map((n) => fileSig(root, n)).join('|');
+      const prev = meetSigs.get(f.info.id);
+      meetSigs.set(f.info.id, sig);
+      if (prev !== undefined && prev !== sig) { meetingsOf.invalidate(f.info.id); f.pushSnapshot(); }
+    }
+  }, 3000);
+  meetTick.unref?.();
+  const floorCtx = { etaFile: dataDir ? path.join(dataDir, 'eta-history.json') : null, accountQuota, evaluationsOf, meetingsOf, pricing, allowedRoot, estimatesFile, now, waitMaxSec, narrowTranscripts, clients, send, outRedactor, exportRedact, exportSecrets, snsFile, snsPostedGraceMs, openMinIntervalMs, decisionGraceMs, deliverableGraceMs, assignBubbleMs, opener, revealer, approvalOn, approvals, getRemote: () => remote, remoteView, readSmallJson, json, crossSite, isOwn, showFolderName, userAgentsDir, timers,
     onChange: () => scheduleBuildingPush(),
     onActivity: (id, a) => tracker.record(id, { toolKind: a.kind === 'tool' ? toolKindOf(a.toolName) : null, alert: a.alert }) };
   const makeProject = (info) => createFloor(floorCtx, info);
-  const floorReg = createFloorRegistry({ registry, allowedRoot, dataDir, baseRoster: readJson('roster.json'), strict: strictFloors, makeFloor: makeProject, isSafeFolderLabel, userAgentsDir, phoneFolderNames: () => phoneFolderNamesOn });
+  const floorReg = createFloorRegistry({ registry, allowedRoot, dataDir, baseRoster: readJson('roster.json'), strict: strictFloors, makeFloor: makeProject, isSafeFolderLabel, userAgentsDir, phoneFolderNames: () => phoneFolderNamesOn, now, stowDays: () => stowDaysFromEnv(), keepVisible: () => [...clients.values()].map((c) => c.project), log: (m) => console.log(`Mimamori: ${m}`) });
   floorReg.init({ restore: !demo && strictFloors });
   const projects = floorReg.floors;
   if (demo) {
@@ -557,10 +638,9 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     registry.clear(); // 従来のサンプルなどの名前・id は、伏せ字がデモの鍵(demo-1)を書き換えないよう外す
     floorReg.addDemo((k) => ({ id: `dmf${k.slice(-1)}`, name: '', color: '', root: null, roster: readJson('roster.json') }), Number(process.env.OFFICE_DEMO_FLOORS) || 3); // 3以外はデモ起動(tools/demo.mjs --floors N)のときだけ
   }
-  const approvalsPending = () => (approvalOn() ? approvals.pendingCount() : 0);
-  const entriesNow = () => floorReg.visible().map((f) => ({ id: f.info.id, key: f.key, name: floorReg.nameOf(f.info.id), ownName: floorReg.ownNameOf(f.info.id), phoneName: floorReg.phoneNameOf(f.info.id), color: floorReg.colorOf(f.info.id), ...(floorReg.folderNameOf(f.info.id) !== null ? { folderName: floorReg.folderNameOf(f.info.id) } : {}), ...f.glance() }));
+  const entriesNow = () => floorReg.visible().map((f) => ({ id: f.info.id, key: f.key, name: floorReg.nameOf(f.info.id), ownName: floorReg.ownNameOf(f.info.id), phoneName: floorReg.phoneNameOf(f.info.id), color: floorReg.colorOf(f.info.id), ...(floorReg.folderNameOf(f.info.id) !== null ? { folderName: floorReg.folderNameOf(f.info.id) } : {}), approvalsHere: approvalOn() ? approvals.pendingCount(f.info.id) : 0, ...f.glance() }));
   const internalBuilding = (entries = entriesNow()) => {
-    const b = summarize(entries, now(), { company: floorReg.company(), approvalsPending: approvalsPending() });
+    const b = summarize(entries, now(), { company: floorReg.company() });
     tracker.noteStaff(b.staffTotal);
     return b;
   };
@@ -592,6 +672,16 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
 
   // フックからのイベント。許可リスト・伏せ字を通し、宣言(project、無ければ demo)を登録済みの id と照合し、
   // hook 入力の cwd / transcript_path から導いたプロジェクトと食い違えば捨てる
+  // 同じ hook の入力が2回届く(全体とプロジェクトの両方に hook がある)ときの重複除け。受け付けた合図の dk を5秒・2000件まで覚え、同じ dk は数えずに 200 で返す。断った合図は覚えない(もう片方が通れる)
+  const DK_TTL_MS = 5000;
+  const DK_MAX = 2000;
+  const seenDk = new Map();
+  const dkSeen = (dk) => {
+    if (typeof dk !== 'string') return false;
+    const t = now();
+    for (const [k, at] of seenDk) { if (t - at > DK_TTL_MS || seenDk.size > DK_MAX) seenDk.delete(k); else break; }
+    return seenDk.has(dk) && t - seenDk.get(dk) <= DK_TTL_MS;
+  };
   function handleEventPost(req, res) {
     const h = req.headers;
     // ブラウザ経由の他サイトからの注入を断る(hook は Origin を付けない)
@@ -624,13 +714,27 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
         const ev = sanitizeEvent(raw); // source / instrId など内部用の項目もここで落ちる
         if (!ev) { res.writeHead(400); res.end(); return; }
         if (demo) { res.writeHead(404); res.end(); return; } // デモ中は、実際のイベントを受けない
-        const r = floorReg.resolveFloor({ project: ev.project, cwd: ev.cwd, transcriptPath: ev.transcriptPath });
+        if (dkSeen(ev.dk)) { res.writeHead(200); res.end(); return; }
+        // 部長の回答(post-answer。kind=answer)は道具の送信: 既にある階だけに入れ、決められなければ理由つきで断る(階を作らない・demo に落とさない)
+        let r;
+        if (ev.kind === 'answer' && strictFloors) {
+          const t = ev.project ? ((f) => (f ? { floor: f } : { reason: '指定された階がありません' }))(floorReg.byParam(ev.project)) : floorReg.floorOfToolPlace(ev.launchDir ?? ev.cwd);
+          if (!t.floor) { refuseFloor(res, t.reason); return; }
+          floorReg.markActive(t.floor);
+          r = { floor: t.floor };
+        } else r = floorReg.resolveFloor({ project: ev.project, cwd: ev.cwd, launchDir: ev.launchDir, sid: ev.sid, agentId: ev.agentId, transcriptPath: ev.transcriptPath });
         if (!r.floor) { res.writeHead(r.status ?? 400); res.end(); return; }
         const proj = r.floor;
         proj.hidden = false;
+        if (typeof ev.dk === 'string') { seenDk.delete(ev.dk); seenDk.set(ev.dk, now()); }
         delete ev.project;
         delete ev.cwd;
-        proj.ingest(ev, res);
+        delete ev.launchDir;
+        const sid = typeof ev.sid === 'string' ? ev.sid : null;
+        delete ev.sid;
+        delete ev.dk;
+        res.setHeader('X-Office-Floor', floorReg.aliasOf(proj.id)); // どのフロアに載ったか(post-progress が席の確認に使う。別名の値だけでパスは含まない)
+        proj.ingest(ev, res, sid);
       } catch {
         // 'end' はルーターの try/catch の外なので、ここで止めないとプロセスごと落ちる
         if (!res.headersSent) res.writeHead(400);
@@ -639,6 +743,7 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     });
   }
 
+  const FLOOR_ROUTES = new Set(['/instruction', '/instruction/status', '/instruction/next', '/answer-read', '/decision', '/decision-resolve', '/estimate', '/estimate/update', '/deliverable', '/deliverable-open', '/deliverable-reveal', '/deliverable-undo', '/deliverable-dismiss', '/deliverable-approve', '/deliverable-reject', '/deliverable-posted', '/deliverable-unposted', '/answer', '/answer-cancel']);
   function route(req, res, isRemote = false) {
     const url = new URL(req.url, 'http://x');
     const p = url.pathname;
@@ -647,7 +752,21 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     const projParam = url.searchParams.get('floor') ?? url.searchParams.get('project') ?? DEFAULT_PROJECT;
     // 遠隔は本物のプロジェクトID(既定の demo を除く)では引かない。無いIDと同じ 404 にして、名前の当てずっぽうで実在を確かめられないようにする
     const realIdFromRemote = isRemote && projParam !== DEFAULT_PROJECT && floorReg.floors.has(projParam) && !floorReg.byKey(projParam);
-    const proj = realIdFromRemote ? undefined : floorReg.byParam(projParam);
+    let proj = realIdFromRemote ? undefined : floorReg.byParam(projParam);
+    // 階ごとに分かれる欄への操作(指示・判断・成果物・見積・承認の受け取りなど)。階の指定(?floor=)が無いときは、道具が送った作業フォルダ(?cwd=)から階を決め、
+    // それも無ければ(本番)断る。demo に落とさず、見えない階に溜めない(設計書 floor-design.md 11章 (2)(4))
+    let floorRefusal = null;
+    if (FLOOR_ROUTES.has(p) && !url.searchParams.has('floor') && !url.searchParams.has('project')) {
+      if (url.searchParams.has('cwd') && isRemote) {
+        // スマホ(遠隔)は作業フォルダから階を引かない(フォルダの有無を探る穴・表示中の階の鍵なしの送信になる)。鍵が無ければ断る。断りの返事は合言葉の確認のあと
+        proj = undefined; floorRefusal = '階の指定がありません(スマホからは表示中の階のキーが要ります)';
+      } else if (url.searchParams.has('cwd')) {
+        // 他サイト由来は、cwd を fs に渡す前(階の引き当て・隠れた階を出す前)に断る(SR-1)
+        if (crossSite(req)) { res.writeHead(403); res.end(); return; }
+        const t = floorReg.floorOfToolPlace(url.searchParams.get('cwd'));
+        if (t.floor) { proj = t.floor; if (req.method === 'POST' && ['/deliverable', '/decision', '/estimate', '/estimate/update'].includes(p)) floorReg.markActive(t.floor); } else { proj = undefined; floorRefusal = t.reason ?? '階を決められません'; }
+      } else if (strictFloors) { proj = undefined; floorRefusal = '階の指定がありません(画面の操作は表示中の階のキー、道具は作業フォルダが要ります)'; }
+    }
     // 指示の送受信は PC 側(127.0.0.1)だけ。遠隔は合言葉があっても常に 403
     // 承認の操作は遠隔(スマホ)からは常に 403(合言葉があっても)。記録は残す
     if (isRemote && (p.startsWith('/approval') || p.startsWith('/approve-'))) { approvals.logRefused('gate-remote'); res.writeHead(403); res.end(); return; }
@@ -661,11 +780,12 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
         res.writeHead(403); res.end(); return;
       }
     }
+    if (floorRefusal !== null) { refuseFloor(res, floorRefusal); return; }
     if (req.method === 'GET' && p === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, clients: clients.size, pid: process.pid }));
     } else if (req.method === 'POST' && (p === '/approval' || p === '/approval-check' || p === '/approve-step' || p === '/approve-confirm' || p === '/approve-cancel')) {
-      handleApproval(req, res, p, isRemote);
+      handleApproval(req, res, p, isRemote, url);
     } else if (req.method === 'POST' && p === '/event') {
       handleEventPost(req, res);
     } else if (req.method === 'POST' && p === '/instruction') {
@@ -792,7 +912,11 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       // 公開用スクリーンショットの設定(maskNames と標準の表示)では、合言葉入りの URL を画面に渡さない(QR が写らない)
       if (remote && isOwn(res)) openQr();
-      res.end(JSON.stringify({ url: remote && isOwn(res) ? `http://${remote.host}:${remote.port}/?k=${remote.token}` : null, ...(remote && isOwn(res) ? { qrSvg: qrSvgOf(`http://${remote.host}:${remote.port}/?k=${remote.token}`) } : {}) }));
+      const own = isOwn(res);
+      const body = { url: remote && own ? `http://${remote.host}:${remote.port}/?k=${remote.token}` : null, ...(remote && own ? { qrSvg: qrSvgOf(`http://${remote.host}:${remote.port}/?k=${remote.token}`) } : {}) };
+      // Tailscale の状態(読むだけ)。撮影・標準の表示には出さない(状態の詳細も写さない)
+      if (!own) { res.end(JSON.stringify(body)); return; }
+      tsRead().then((t) => tailscaleView(t, { port: remote?.port })).catch(() => null).then((tailscale) => res.end(JSON.stringify(tailscale ? { ...body, tailscale } : body)));
     } else if (p === '/building' || p === '/building/events' || p === '/building/share-snapshot' || p === '/building/timeline') {
       // ビル全体(許可リスト版だけ。自分用の表示でも、フォルダ名を足す以外は同じ)。シェア画像・日報・タイムラプスの元データもここ
       if (req.method !== 'GET') { res.writeHead(405); res.end(); return; }
@@ -860,6 +984,13 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
       const shared = publicMessage('snapshot', shareSnap, policyFor(proj.id));
       // 自分用の表示は設定した社名・フロア名のまま(フォルダ名由来の名前は画像に使わない)。撮影モードは架空の名前
       res.end(JSON.stringify(exportRedact(isOwn(res) || isRemote ? { ...shared, company: floorReg.company(), title: floorReg.nameOf(proj.id) } : decorate('snapshot', shared, proj.id, res, false))));
+    } else if (req.method === 'GET' && p === '/meetings') {
+      // 議事録の一覧。自分用(この PC の自分用の表示)だけ意見・全項目つき。標準・撮影・スマホは固定文と数だけ(public-view と同じ許可リスト)
+      if (!proj) { notFound(res); return; }
+      if (crossSite(req)) { res.writeHead(403); res.end(); return; }
+      const own = !isRemote && isOwn(res);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(outbound(proj.meetingsBody(own), res)));
     } else if (req.method === 'GET' && p === '/events') {
       if (!proj) { res.writeHead(404); res.end(); return; }
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
@@ -946,11 +1077,12 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
         remotePort: () => remote?.port ?? null,
         remoteManaged: true, // 遠隔の待ち受けの監視(Tailscale 探し)は本体の中で動く。起動用の外側の watcher は不要(二重にしない目印)
         // デモ: 架空のイベントを、demo-1〜3 のフロアへ入れる(デモの起動のときだけ)
-        demoIngest: (key, ev) => { const f = demo ? floorReg.byKey(key) : null; if (!f?.demo) throw new Error('demo floor only'); const e = sanitizeEvent(ev); if (!e) throw new Error('bad event'); delete e.project; delete e.cwd; f.ingest(e); f.addDemoUsage(e); },
+        demoIngest: (key, ev) => { const f = demo ? floorReg.byKey(key) : null; if (!f?.demo) throw new Error('demo floor only'); const e = sanitizeEvent(ev); if (!e) throw new Error('bad event'); delete e.project; delete e.cwd; delete e.launchDir; delete e.sid; delete e.dk; f.ingest(e); f.addDemoUsage(e); },
         floorKeys: () => floorReg.visible().map((f) => f.key),
         close: () => new Promise((r) => {
           for (const proj of projects.values()) proj.close();
           timers.clearInterval(buildingTick);
+          timers.clearInterval(meetTick);
           if (buildingTimer) timers.clearTimeout(buildingTimer);
           for (const c of buildingClients.keys()) c.end();
           buildingClients.clear();

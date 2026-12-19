@@ -47,7 +47,7 @@ test('正常: --stdin の日本語がそのまま掲示され、by は部長の�
     const sn = await snapOf(s);
     assert.equal(sn.answers.length, 1);
     const a = sn.answers[0];
-    assert.deepEqual({ ...a, askedAt: typeof a.askedAt }, { id: 'r1', askedAt: 'number', question: '来季の方針はどちらを優先?', answer: '案Aを優先します。理由は実績が多いためです。', by: 'ムサシ部長', status: 'new' });
+    assert.deepEqual({ ...a, askedAt: typeof a.askedAt }, { id: 'r1', askedAt: 'number', question: '来季の方針はどちらを優先?', answer: '案Aを優先します。理由は実績が多いためです。', by: 'ムサシ部長', seat: 'bucho', status: 'new' });
     await run(['質問', '答え'], '', s.port); // 引数方式
     const sn2 = await snapOf(s);
     assert.equal(sn2.answers.length, 2);

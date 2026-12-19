@@ -261,3 +261,38 @@ test('コードの形: 関数名・変数名の頭がプロジェクト名・フ
   }
   assert.ok(out.every((r) => r.includes('(コード)')), out.join('\n'));
 });
+
+test('PR-01: 定義名 auditor の別名置換は完全一致だけ。access-auditor・cost-auditor の席 id は壊れない', () => {
+  const o = { aliasIds: new Map([['auditor', '担当1']]) };
+  const a = redactDeep({ seat: 'access-auditor', type: 'cost-auditor', text: 'access-auditor と auditor の確認', members: [{ seat: 'auditor' }] }, o);
+  assert.equal(a.seat, 'access-auditor');
+  assert.equal(a.type, 'cost-auditor');
+  assert.equal(a.members[0].seat, '担当1');
+  assert.equal(a.text, 'access-auditor と 担当1 の確認');
+  const r = createRedactor({ aliasIds: new Map([['auditor', '担当1']]) });
+  assert.equal(r.deep({ seat: 'access-auditor' }).seat, 'access-auditor');
+});
+
+test('NT-17: 生の agent-message タグ(担当ID入り)は閉じタグ・中身ごと固定文にする', () => {
+  const t = redactText('<agent-message from="implementer-x">秘密の中身 /tmp/x</agent-message>と <agent-message from="a">途中');
+  assert.ok(!/agent-message|implementer-x|秘密の中身/.test(t), t);
+  assert.ok(t.includes('担当からの報告'), t);
+  assert.ok(!/<\/?[a-z]/.test(redactText('<foo-bar x="1">中身</foo-bar>')));
+  assert.equal(redactText(t), t);
+});
+
+test('NT-17: 画面側の clipRedacted・redactDeep の出口でも agent-message は固定文(担当IDを出さない)', async () => {
+  const { clipRedacted } = await import('../lib/redact.mjs');
+  const raw = '<agent-message from="qa-tester-9">確認結果です</agent-message>';
+  assert.ok(!/qa-tester-9|agent-message/.test(clipRedacted(raw, 100)));
+  const o = redactDeep({ text: raw, list: [raw] });
+  assert.ok(!/qa-tester-9|agent-message/.test(JSON.stringify(o)));
+  assert.ok(/担当からの報告/.test(o.text));
+});
+
+test('NT-17: 指示の受け口(validText)も agent-message の生タグを固定文にする(中身・担当IDは残さない)', async () => {
+  const { validText } = await import('../lib/inbox.mjs');
+  const t = validText('続けて <agent-message from="impl-3">内部の報告</agent-message> お願いします');
+  assert.equal(t, '続けて (担当からの報告) お願いします');
+  assert.equal(validText('普通の指示'), '普通の指示');
+});

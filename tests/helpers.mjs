@@ -13,6 +13,8 @@ export const isBadPort = (p) => BAD_PORTS.has(p);
 
 // port:0 で起動し、禁止ポートに当たったら閉じて取り直す(port 指定ありはそのまま起動)
 export async function startTestServer(opts = {}) {
+  // 4317 はライブ専用。試験は必ず別ポート(port:0 など)で起動する
+  if (opts.port === 4317) throw new Error('試験のサーバーは 4317 を使えません(ライブ専用)。port:0 か別のポートにしてください');
   // テストが本物の data/sns-queue.json を触らないよう、既定は存在しない一時の場所(使われたときだけ作られる)
   if (!('snsFile' in opts)) opts = { ...opts, snsFile: path.join(os.tmpdir(), `office-sns-${process.pid}-${Math.random().toString(36).slice(2)}`, 'sns-queue.json') };
   // 画面で選んだフォルダ(本物の data/project-roots.json)を読まない。読むと、基準フォルダと社員の構成が使う人の環境しだいで変わる

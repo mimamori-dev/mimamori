@@ -31,6 +31,7 @@ test('4つのルート(うち1つは demo の根)で4階とも出て、再起動
     assert.equal(fl.length, 4);
     keys = fl.map((f) => f.key).sort();
   } finally { await a.close(); }
+  fs.rmSync(path.join(dir, 'data', 'recent-events'), { recursive: true, force: true }); // この試験は「合図の記録が無いときは空席の階」を見る。記録があるときの復元は restore-working.test.mjs
   const b = await boot(dir, demoRoot);
   try {
     const fl = await floorsOf(b);

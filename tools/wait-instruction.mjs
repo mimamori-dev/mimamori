@@ -5,6 +5,8 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { toolFloor, withQuery, floorRefusal, tagOf } from '../lib/tool-floor.mjs';
+import { projectRootOf } from '../lib/floor-registry.mjs';
 
 const port = Number(process.env.OFFICE_PORT ?? 4317);
 const waitSec = Number(process.env.OFFICE_WAIT_SEC ?? 25);
@@ -14,9 +16,14 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) process.exit(2);
 const SEEN_MAX = 200;
 const ACK_MAX = 20; // サーバーが1回に受ける数と同じ
 const ID_OK = /^[A-Za-z0-9_-]{1,100}$/;
-// 記録ファイル: 明示の指定、データ置き場、どちらも無ければ一時フォルダ(ポートごと)
+// 待ち受ける階: 環境変数(OFFICE_FLOOR・OFFICE_PROJECT) > --cwd > 起動場所(CLAUDE_PROJECT_DIR) > 今のフォルダ。サーバーが場所から階を決め、その階の受け箱だけを待つ。
+// 階の指定が無い待ち受けは受け付けられない(サーバーが断る)。どの階の指示も溜めたり、別の階の待ち受けに回したりしない
+const tf = toolFloor({ argv: process.argv.slice(2) });
+if (tf.error) { process.stderr.write(`階を決められませんでした: ${tf.error}\n`); process.exit(2); }
+// 記録ファイル: 明示の指定、データ置き場、どちらも無ければ一時フォルダ(ポート+階ごと。場所は名前に出さずハッシュにする)
+const floorTag = tagOf(tf.floor ?? projectRootOf(tf.place));
 const seenFile = process.env.OFFICE_WAIT_SEEN_FILE
-  || path.join(process.env.OFFICE_DATA_DIR || os.tmpdir(), `mimamori-wait-seen-${port}.json`);
+  || path.join(process.env.OFFICE_DATA_DIR || os.tmpdir(), `mimamori-wait-seen-${port}-${floorTag}.json`);
 
 // 読めない・壊れているときは空から(待ち受けは止めない)
 function loadSeen() {
@@ -43,12 +50,19 @@ function saveSeen(m) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+let refusedOnce = false;
 // 指示があれば { id, text, source? }、時間切れ(204)なら 'empty'、接続できない等は null(例外にしない)
 function fetchNext(ack) {
   // ack= は空でも付ける。付けると「確認が来るまで消さない・確認の無い渡し済みは戻す」動きになる(受け取った直後に切れても指示が失われない)
   const q = `&ack=${ack.map(encodeURIComponent).join(',')}`;
   return new Promise((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port, path: `/instruction/next?wait=${waitSec}${q}`, timeout: (waitSec + 10) * 1000 }, (res) => {
+    const req = http.get({ host: '127.0.0.1', port, path: withQuery(`/instruction/next?wait=${waitSec}${q}`, tf.query), timeout: (waitSec + 10) * 1000 }, (res) => {
+      if (res.statusCode === 409) {
+        // 階を決められない(その場所の階がまだ無いなど)。待ち受けは止めず、理由を標準エラーに1回だけ出して、次の試行(階ができれば届く)を待つ
+        const cs = []; res.on('data', (c) => cs.push(c));
+        res.on('end', () => { const why = floorRefusal(409, Buffer.concat(cs).toString('utf8')); if (why && !refusedOnce) { refusedOnce = true; process.stderr.write(`待ち受けの階を決められません: ${JSON.parse(Buffer.concat(cs).toString('utf8')).reason}\n`); } resolve(null); });
+        res.on('error', () => resolve(null)); return;
+      }
       if (res.statusCode !== 200) { const r = res.statusCode === 204 ? 'empty' : null; res.resume(); res.on('end', () => resolve(r)); res.on('error', () => resolve(null)); return; }
       const chunks = [];
       res.on('data', (c) => chunks.push(c));

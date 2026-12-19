@@ -74,13 +74,19 @@ test('実際の hook の入力(cwd と transcript_path つき)が strict のサ�
     // hook は結果を返さないので、フロアが増え、SSE に中身が届いたことで受け付けられたと判断する
     const added = (await ids()).filter((id) => !before.has(id));
     assert.equal(added.length, 1, 'フロアが1つ自動で増える');
-    const ac = new AbortController();
-    const res = await fetch(`http://127.0.0.1:${s.port}/events?floor=${encodeURIComponent(added[0])}`, { signal: ac.signal, headers: own });
-    const reader = res.body.getReader();
-    let buf = '';
-    const dec = new TextDecoder();
-    while (!buf.includes('\n\n')) { const { done, value } = await reader.read(); if (done) break; buf += dec.decode(value, { stream: true }); }
-    ac.abort();
+    // 本物の hook は、重いと 500ms で送信をあきらめる(作業を止めないための決まり)。負荷の高い実行では依頼が落ちるので、届くまで依頼だけ送り直す(最大3回)
+    const firstBlock = async () => {
+      const ac = new AbortController();
+      const res = await fetch(`http://127.0.0.1:${s.port}/events?floor=${encodeURIComponent(added[0])}`, { signal: ac.signal, headers: own });
+      const reader = res.body.getReader();
+      let buf = '';
+      const dec = new TextDecoder();
+      while (!buf.includes('\n\n')) { const { done, value } = await reader.read(); if (done) break; buf += dec.decode(value, { stream: true }); }
+      ac.abort();
+      return buf;
+    };
+    let buf = await firstBlock();
+    for (let k = 0; k < 3 && !/テスト依頼|社長の指示/.test(buf); k++) { await runHook(JSON.stringify(inputs[1]), s.port); buf = await firstBlock(); }
     assert.match(buf, /テスト依頼|社長の指示/, 'hook のイベントがフロアに届く');
     // 受け付けのしるし: 同じ形のイベントを直接送ると 2xx
     const direct = await raw(s.port, '/event', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ts: Date.now(), kind: 'tool', text: 'x', agentId: null, agentType: null, cwd, transcriptPath: transcript }) });

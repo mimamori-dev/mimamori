@@ -33,7 +33,7 @@ test('delegate -> start -> tool で専属席の吹き出しが更新される', 
   const m = seat(s, 'report-writer');
   assert.equal(m.bubble, 'X.xlsxを読んでいます');
   assert.equal(m.status, 'working');
-  assert.equal(seat(s, 'bucho').bubble, '「レポート作成担当に依頼」');
+  assert.equal(seat(s, 'bucho').bubble, '「ミナトくん（レポート作成担当）に依頼」');
   assert.equal(snapshot(s).counters.tools, 1);
 });
 

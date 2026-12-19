@@ -154,7 +154,7 @@ test('出口の走査(2): 切られたメール・鍵の断片、担当の定義
     // 担当の定義ファイル名は、どの出口にも本物では出ない(別名)。自分用の表示でも同じ
     for (const headers of [{}, OWN]) {
       const x = await openSse(s, { headers });
-      try { const sn = await x.snapshot(); scan('担当の定義ファイル名', sn, [/taro-secret/]); assert.ok(/"seat":"agent-/.test(JSON.stringify(sn)), '別名の席が載る(走査の対象にある)'); } finally { x.close(); }
+      try { const sn = await x.snapshot(); scan('担当の定義ファイル名', sn, [/taro-secret/]); assert.ok(/"seat":"(?:担当\d+|agent-)/.test(JSON.stringify(sn)), '別名(自分用は担当N、標準は agent-…)の席が載る(走査の対象にある)'); } finally { x.close(); }
     }
   } finally { sse.close(); await s.close(); }
 });
@@ -181,7 +181,7 @@ test('出口の走査(3): 担当の定義ファイル名(役名・持ち主・�
         const sn = await x.snapshot();
         const text = JSON.stringify(sn);
         scan('担当の定義ファイル名(役名・持ち主・集計キーを含む)', text, [/taro-agent/]);
-        assert.ok(/agent-[0-9a-z]{6}/.test(text), '別名が載る(走査の対象にある)');
+        assert.ok(/担当\d+/.test(text), '別名(担当N)が載る(走査の対象にある)');
         for (let i = 0; i < 6; i++) { try { seenNotes.push(await Promise.race([x.office(() => true), sleep(200).then(() => null)])); } catch { /* 無ければ読み飛ばし */ } }
         scan('通知(担当の定義ファイル名)', seenNotes.filter(Boolean), [/taro-agent/]);
         if (headers === OWN) continue;

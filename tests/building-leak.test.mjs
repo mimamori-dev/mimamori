@@ -302,7 +302,7 @@ test('遠隔(合言葉を通したスマホ等)の応答には、自分用の表
     // 指示の送信は、画面が付けるキー・別名なら受け付け(RM-05)、本物のIDで既定以外のフロアを指したら 403
     const b0 = safe(out['合言葉だけ building']);
     const postI = (q) => raw(rp, `/instruction${q ? `?${q}` : ''}`, { method: 'POST', headers: { ...J, Cookie: key, Origin: `http://127.0.0.1:${rp}` }, body: JSON.stringify({ text: 'テスト' }) });
-    assert.equal((await postI('')).status, 202, '対照: 既定のフロア宛ては受け付ける');
+    assert.equal((await postI('')).status, 409, '階の決まり: 階キーの無い指示は断る(既定の階には入れない)');
     assert.equal((await postI(`floor=${b0.floors[0].key}`)).status, 202, 'キー宛て');
     assert.equal((await postI(`project=${remoteIds[0]}`)).status, 202, '別名宛て');
     for (const q of [`project=${encodeURIComponent(realIds[0])}`, `floor=${encodeURIComponent(realIds[0])}`]) {

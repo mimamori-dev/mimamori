@@ -183,3 +183,54 @@
 .pn-btn.reject:hover { background: #d9473f; color: #fff; }
 .pn-confirm.rej { background: #fff1ef; border-color: #d9473f; color: #9a2f22; }
 .pn-confirm.rej .pn-btn.undo { background: #d9473f; color: #fff; min-height: 30px; padding: 4px 16px; font-size: 13px; }
+
+/* ---- 役員会議・株主総会の上演カード、右の欄の議事録(0.3.5。meeting.js) ---- */
+.bubble.meet { --c: #e0a040; background: #fff8e8; color: var(--ink); max-width: 200px; font-size: 13px; }
+.bubble.meet .rv-h { display: block; font-weight: bold; font-size: 12px; color: #a2701a; }
+.bubble.meet .t { -webkit-line-clamp: 3; }
+.mt-stage { position: fixed; z-index: 30; left: calc(var(--gap) * 2 + var(--left-w)); width: min(420px, calc(100vw - var(--gap) * 4 - var(--left-w) - var(--right-w))); bottom: calc(var(--gap) + var(--ib-lift, 0px) + 58px); box-sizing: border-box; padding: 10px 14px; border: 2px solid #e0a040; background: rgba(255, 250, 238, 0.96); }
+.mt-stage[hidden] { display: none; }
+.mt-head { display: flex; align-items: baseline; gap: 10px; }
+.mt-kind { font-size: 14px; color: #8a5a10; }
+.mt-prog { font-size: 12px; color: var(--ink-soft); margin-left: auto; }
+.mt-body { margin-top: 6px; min-width: 0; }
+.mt-who { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mt-role { font-size: 13px; }
+.mt-st, .mt-d { font-size: 12px; font-weight: bold; padding: 1px 8px; border-radius: 9px; color: #fff; background: #8a8399; white-space: nowrap; }
+.st-do, .dc-do { background: #3f8d5a; }
+.st-reshape, .dc-reshape { background: #d08a1e; }
+.st-stop, .dc-stop { background: #c24a3f; }
+.dc-approve { background: #3f6fb0; }
+.mt-say { margin: 3px 0 0; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.mt-wait { margin: 2px 0 0; font-size: 13px; color: var(--ink-soft); }
+.mt-stamp { display: inline-block; font-size: 22px; font-weight: bold; padding: 4px 18px; color: #fff; border: 3px double #fff; border-radius: 8px; box-shadow: 0 0 0 3px currentColor; transform: rotate(-4deg); animation: mt-stamp 0.35s ease-out; max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }
+.mt-stamp.dc-do { color: #3f8d5a; background: #eaf7ee; border-color: #3f8d5a; }
+.mt-stamp.dc-reshape { color: #b0701a; background: #fff4de; border-color: #d08a1e; }
+.mt-stamp.dc-stop { color: #b13a30; background: #fdecea; border-color: #c24a3f; }
+.mt-stamp.dc-approve { color: #2f5a99; background: #e9f0fb; border-color: #3f6fb0; }
+@keyframes mt-stamp { 0% { opacity: 0; transform: rotate(-4deg) scale(1.8); } 100% { opacity: 1; transform: rotate(-4deg) scale(1); } }
+@media (prefers-reduced-motion: reduce) { .mt-stamp { animation: none; } }
+.mt-mount { flex: none; display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.mt-sec { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.mt-sec[hidden] { display: none; }
+.mt-empty { margin: 4px 0; font-size: 12px; color: var(--muted, #8a8a8a); }
+.mt-h { font-size: 13px; padding-bottom: 6px; display: flex; align-items: baseline; gap: 6px; }
+.mt-h small { font-weight: normal; font-size: 12px; color: var(--ink-soft); }
+.mt-list { list-style: none; margin: 0; padding: 0 4px 0 0; display: flex; flex-direction: column; gap: 5px; max-height: 30vh; overflow-y: auto; scrollbar-width: thin; }
+.mt-item { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 4px 8px; font-size: 12px; }
+.mt-sum { cursor: pointer; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 26px; }
+.mt-sum:focus-visible, .st-method:focus-visible { outline: 2px solid #8c78d0; outline-offset: 2px; }
+.mt-t { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.mt-k { font-weight: bold; }
+.mt-why, .mt-week, .mt-min { margin: 4px 0 0; font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.mt-week { color: var(--ink-soft); }
+.mt-min { background: #faf7ff; border-radius: 8px; padding: 4px 6px; }
+.mt-att { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.mt-att .mt-say { font-size: 12px; margin: 1px 0 0; }
+@media (max-width: 760px) {
+  .mt-stage { position: sticky; left: auto; width: auto; top: calc(var(--bar-h, 0px) + 50px); bottom: auto; margin: var(--gap); z-index: 45; }
+  .mt-stamp { font-size: 20px; }
+  #mt-minutes { order: 0; }
+}
+/* 作業中の欄: 自分用だけ、いま何をしているかの1行(名前の下に折り返す) */
+.card.nm .card-doing { flex: 1 0 100%; font-size: 11px; font-weight: normal; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

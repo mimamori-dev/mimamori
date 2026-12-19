@@ -7,6 +7,7 @@
 // 使い方: node post-decision.mjs [--no-wait] < カード.json   /   node post-decision.mjs --resolve <id>
 // 外部送信・push・削除・上書き・インストール・許可・金額に関わる確定的な判断には使わない(ターミナルで確認する)。
 import http from 'node:http';
+import { toolFloor, withQuery, floorRefusal } from '../lib/tool-floor.mjs';
 
 const port = Number(process.env.OFFICE_PORT ?? 4317);
 const waitSec = Number(process.env.OFFICE_WAIT_SEC ?? 25);
@@ -15,6 +16,8 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) process.exit(2);
 const noWait = process.argv.includes('--no-wait');
 const resolveAt = process.argv.indexOf('--resolve');
 
+// 階は JSON(floor・project) > 環境変数 > --cwd > 起動場所 > cwd の順(サーバーが決める)。階が決まらなければ demo に落とさず断る
+let tf = toolFloor({ argv: process.argv.slice(2) });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function readStdin() {
@@ -26,7 +29,7 @@ async function readStdin() {
 function postCard(json, pathName = '/decision') {
   const body = Buffer.from(json, 'utf8');
   return new Promise((resolve) => {
-    const req = http.request({ host: '127.0.0.1', port, path: pathName, method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': body.length }, timeout: 5000 }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port, path: withQuery(pathName, tf.query), method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': body.length }, timeout: 5000 }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }));
@@ -41,7 +44,7 @@ function postCard(json, pathName = '/decision') {
 // wait-instruction.mjs と同じ受信箱の待ち受け。指示があれば { id, text }、時間切れは 'empty'、接続できない等は null
 function fetchNext() {
   return new Promise((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port, path: `/instruction/next?wait=${waitSec}`, timeout: (waitSec + 10) * 1000 }, (res) => {
+    const req = http.get({ host: '127.0.0.1', port, path: withQuery(`/instruction/next?wait=${waitSec}`, tf.query), timeout: (waitSec + 10) * 1000 }, (res) => {
       if (res.statusCode !== 200) { const r = res.statusCode === 204 ? 'empty' : null; res.resume(); res.on('end', () => resolve(r)); res.on('error', () => resolve(null)); return; }
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
@@ -58,10 +61,12 @@ function fetchNext() {
   });
 }
 
+const failFloor = (what, r) => { const why = r ? floorRefusal(r.status, r.text) : null; process.stderr.write(`${what}(${r ? r.status : '接続できません'})${why ? `: ${JSON.parse(r.text).reason}` : ''}\n`); process.exit(1); };
 if (resolveAt >= 0) {
+  if (tf.error) { process.stderr.write(`階を決められませんでした: ${tf.error}\n`); process.exit(2); }
   const rid = process.argv[resolveAt + 1];
   const r = rid ? await postCard(JSON.stringify({ id: rid }), '/decision-resolve') : null;
-  if (!r || r.status !== 204) { process.stderr.write(`カードを閉じられませんでした(${r ? r.status : '接続できません'})\n`); process.exit(1); }
+  if (!r || r.status !== 204) failFloor('カードを閉じられませんでした', r);
   process.exit(0);
 }
 
@@ -69,11 +74,10 @@ let input;
 try { input = JSON.parse(await readStdin()); } catch { input = null; }
 if (!input || typeof input !== 'object' || Array.isArray(input)) { process.stderr.write('標準入力に判断カードの JSON が必要です\n'); process.exit(2); }
 
+tf = toolFloor({ argv: process.argv.slice(2), explicit: [input.floor, input.project] });
+if (tf.error) { process.stderr.write(`階を決められませんでした: ${tf.error}\n`); process.exit(2); }
 const posted = await postCard(JSON.stringify({ mode: input.mode, header: input.header, question: input.question, options: input.options, ...(typeof input.allowOther === 'boolean' ? { allowOther: input.allowOther } : {}) }));
-if (!posted || posted.status !== 201) {
-  process.stderr.write(`判断カードを出せませんでした(${posted ? posted.status : '接続できません'})\n`);
-  process.exit(1);
-}
+if (!posted || posted.status !== 201) failFloor('判断カードを出せませんでした', posted);
 const cardId = (() => { try { return JSON.parse(posted.text).id; } catch { return ''; } })();
 if (noWait || (input.mode !== undefined && input.mode !== 'choice')) {
   process.stdout.write(`[判断カード id=${cardId}]\n`, () => process.exit(0));

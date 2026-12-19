@@ -94,3 +94,9 @@ test('サーバー経由: 自分用は全文、標準は点数だけ。成果物
     assert.equal(std.reviews[0].reviewers.length, 5);
   } finally { await s.close(); fs.rmSync(rt, { recursive: true, force: true }); }
 });
+
+test('採点の対象は新しい順。同時刻なら周の大きい順(まとめて登録した v48→v49 が逆さにならない)', () => {
+  const at = '2026-12-13T17:00:43.000Z';
+  const e = (target, round) => ({ time: at, t: Date.parse(at), kind: 'review', target, by: 'video-youtuber', total: 9, round, scores: {} });
+  assert.deepEqual(reviewTargets([e('v48 1回目', 48), e('v48 2回目', 48), e('v49', 49), e('v50', 50)]), ['v50', 'v49', 'v48 2回目', 'v48 1回目']);
+});

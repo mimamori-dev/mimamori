@@ -33,7 +33,8 @@ test('担当が動いている間の部長の stop では、指示も案件も�
   assert.ok(snapshot(s).board.some((c) => c.column !== 'done'));
   assert.equal(seat(s, 'implementer').status, 'working');
   assert.equal(seat(s, 'implementer').count, 1);
-  assert.equal(seat(s, 'bucho').status, 'idle');
+  assert.equal(seat(s, 'bucho').status, 'working', '担当が動いている間は、案件カードが作業中の欄にあるので、部長の席も作業中と見せる(札と欄を合わせる)');
+  assert.ok(Number.isInteger(seat(s, 'bucho').workedMin) || seat(s, 'bucho').progress, '経過か進み具合が付く(作業中だけの札にしない)');
 });
 
 test('担当が全員終わって部長が再開→stop で完了(案件も一括 done)', () => {

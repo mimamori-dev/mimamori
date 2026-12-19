@@ -3,6 +3,7 @@
 // 実績: node post-estimate.mjs --update <id> < { actualTokens?, actualFiveHourPct?, actualWeekPct? }  (done にする。--keep-open なら完了にしない)
 // 使い方: node post-estimate.mjs < 見積もり.json   /   node post-estimate.mjs --update <id> < 実績.json
 import http from 'node:http';
+import { toolFloor, withQuery, floorRefusal } from '../lib/tool-floor.mjs';
 
 const port = Number(process.env.OFFICE_PORT ?? 4317);
 if (!Number.isInteger(port) || port < 1 || port > 65535) process.exit(2);
@@ -15,7 +16,9 @@ async function readStdin() {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+let tf = null;
 function postJson(pathName, obj) {
+  pathName = withQuery(pathName, tf.query);
   const body = Buffer.from(JSON.stringify(obj), 'utf8');
   return new Promise((resolve) => {
     const req = http.request({ host: '127.0.0.1', port, path: pathName, method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': body.length }, timeout: 5000 }, (res) => {
@@ -34,18 +37,22 @@ let input;
 try { input = JSON.parse(await readStdin()); } catch { input = null; }
 if (!input || typeof input !== 'object' || Array.isArray(input)) { process.stderr.write('標準入力に JSON が必要です\n'); process.exit(2); }
 
+tf = toolFloor({ argv: process.argv.slice(2), explicit: [input.floor, input.project] });
+if (tf.error) { process.stderr.write(`階を決められませんでした: ${tf.error}\n`); process.exit(2); }
+const refuse = (what, r) => { const why = r ? floorRefusal(r.status, r.text) : null; process.stderr.write(`${what}(${r ? r.status : '接続できません'})${why ? `: ${JSON.parse(r.text).reason}` : ''}\n`); process.exit(1); };
+
 if (updAt >= 0) {
   const id = process.argv[updAt + 1];
   if (!id || id.startsWith('--')) { process.stderr.write('--update の後に見積もりの id が必要です\n'); process.exit(2); }
   const { actualTokens, actualFiveHourPct, actualWeekPct } = input;
   const r = await postJson('/estimate/update', { id, actualTokens, actualFiveHourPct, actualWeekPct, done: !keepOpen });
-  if (!r || r.status !== 204) { process.stderr.write(`実績を更新できませんでした(${r ? r.status : '接続できません'})\n`); process.exit(1); }
+  if (!r || r.status !== 204) refuse('実績を更新できませんでした', r);
   process.exit(0);
 }
 
 const { title, tokens, fiveHourPct, weekPct, note } = input;
 const r = await postJson('/estimate', { title, tokens, fiveHourPct, weekPct, note });
-if (!r || r.status !== 201) { process.stderr.write(`見積もりを出せませんでした(${r ? r.status : '接続できません'})\n`); process.exit(1); }
+if (!r || r.status !== 201) refuse('見積もりを出せませんでした', r);
 let id = '';
 try { id = JSON.parse(r.text).id; } catch { /* 空のまま */ }
 process.stdout.write(`[見積もり id=${id}]\n`, () => process.exit(0));

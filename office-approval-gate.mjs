@@ -26,7 +26,11 @@ try {
     if (['Bash', 'PowerShell'].includes(input?.tool_name) && typeof command === 'string') {
       let r = null;
       try {
-        const res = await fetch(`http://127.0.0.1:${port}/approval-check`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command }), signal: AbortSignal.timeout(2000) });
+        // どの階の承認かをサーバーが決められるよう、合図(office-hook.mjs)と同じ値を付ける: 会話の鍵(sid)・起動場所・cwd・社員の印。生の session_id は送らない
+        const { sidOf } = await import('./lib/hook-payload.mjs');
+        const launch = typeof process.env.CLAUDE_PROJECT_DIR === 'string' && path.isAbsolute(process.env.CLAUDE_PROJECT_DIR) ? process.env.CLAUDE_PROJECT_DIR : null;
+        const where = { sid: sidOf(input.session_id), ...(launch ? { launchDir: launch } : {}), ...(typeof input.cwd === 'string' ? { cwd: input.cwd } : {}), ...(typeof input.agent_id === 'string' ? { agentId: input.agent_id } : {}) };
+        const res = await fetch(`http://127.0.0.1:${port}/approval-check`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ command, ...where }), signal: AbortSignal.timeout(2000) });
         r = res.ok ? await res.json() : null;
       } catch { r = null; }
       if (!r) { if (classify(command).heavy) deny('承認サーバー(AIオフィス)に接続できないため、重い操作は実行できません'); }

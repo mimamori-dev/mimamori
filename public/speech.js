@@ -4,6 +4,8 @@
 import { speechText } from './speech-text.js';
 import { resolveVoice, waitVoices, voiceKey, parseSaved, VOICE_NOTES, onlineAllowed, isOnlineJa, ownScreen } from './speech-voice.js';
 import { isOwnView } from './exchange-view.js';
+import { soundAllowed, RESUME_NOTICE } from './speech-resume.js';
+import { FALLBACK_NOTICE, fallbackVisible, cleanSeat, voicePool, speakerForSeat } from './speech-seat.js';
 // 読み上げの直前にも伏せ字をかける(サーバーの出口で伏せ済みだが、読み上げは声に出るので二重に守る)。サーバーと同じ実装を配信している
 import { redactText, clipRedacted } from '/shared/redact.mjs';
 
@@ -18,6 +20,7 @@ if (sw) {
   const cfg = document.getElementById('tts-cfg');
   const spk = document.getElementById('tts-speaker');
   const hint = document.getElementById('tts-hint');
+  const fallbackNote = document.getElementById('tts-fallback');
   const voiceSel = document.getElementById('tts-voice');
   const tryBtn = document.getElementById('tts-try');
   const tryNote = document.getElementById('tts-try-note');
@@ -36,8 +39,15 @@ if (sw) {
 
   const validId = (v) => { if (v === null || v === undefined) return null; const n = Number(v); return Number.isInteger(n) && n >= 0 && n <= 9999 && String(v).trim() !== '' ? n : null; };
   let speaker = validId(new URLSearchParams(location.search).get('tts_speaker')) ?? validId(lsGet(KEY_SPK)) ?? DEFAULT_SPEAKER;
+  // 利用者が画面・URLで声を選んだか。選んでいれば、その声が最優先。選んでいなければ、部長の声はサーバーの部長の voice(自動交代で変わる)に従う
+  let speakerChosen = validId(new URLSearchParams(location.search).get('tts_speaker')) !== null || validId(lsGet(KEY_SPK)) !== null;
 
-  let on = false; // 保存された状態があっても、鳴らすのは画面でスイッチを押したあとだけ
+  // オン・オフはビル全体で1つ(このブラウザの保存)。フロアを変えて作り直しても、開き直しても残す。
+  // 入った時点までの発言は読まず(primed が立つまで見たことにする)、あとから増えた発言だけ読む
+  let on = lsGet(KEY_ON) === '1';
+  let primed = !on;
+  // 開き直した直後でブラウザの自動再生の決まりで音を出せないときだけ、画面を1回押すまで待つ
+  let awaitGesture = on && !soundAllowed(window);
   let isRemote = false;
   let snap = null;
   let seen = new Set();
@@ -46,6 +56,10 @@ if (sw) {
   let epoch = 0; // OFF にしたら進める。古い再生の続きを捨てる
   let audio = null;
   let usedVv = false;
+  let vvRunning = null; // VOICEVOX が動いているか(null: まだ見ていない)
+  const usedSpeakers = new Set(); // 読み上げに使った話者ID(クレジット表示用。声ごとに VOICEVOX の表記が要る)
+  let pool = []; // 席ごとの声の候補(エンジンの話者一覧から。取れなければ空=選んだ声1つ)
+  let poolAt = 0;
   const speakerNames = {}; // 話者ID -> キャラクター名(エンジンから取った一覧)。クレジット表示に使う
   const speakerLabels = {}; // 話者ID -> キャラクター名(スタイル)。「いまの声」の表示に使う
 
@@ -60,11 +74,19 @@ if (sw) {
     state.textContent = on ? 'ON' : 'OFF';
     sw.classList.toggle('on', on);
     credit.hidden = !(on && usedVv && !isRemote);
-    credit.textContent = `VOICEVOX:${speakerNames[speaker] ?? NAMES[speaker] ?? `話者ID ${speaker}`}`;
+    const shown = usedSpeakers.size ? [...usedSpeakers] : [speaker];
+    credit.textContent = `VOICEVOX:${[...new Set(shown.map((id) => speakerNames[id] ?? NAMES[id] ?? `話者ID ${id}`))].join('、')}`;
     const nowEl = document.getElementById('tts-voice-now');
     if (nowEl) nowEl.textContent = `いまの声: ${speakerLabels[speaker] ?? speakerNames[speaker] ?? NAMES[speaker] ?? `話者ID ${speaker}`}`;
     if (voiceSel && !voiceSel.disabled && voiceSel.querySelector(`option[value="${speaker}"]`)) voiceSel.value = String(speaker);
     spk.value = String(speaker);
+    syncFallback();
+  }
+  // 読み上げONでVOICEVOXが動いていないときは、発言を待たずに「標準の声で読みます」を出す(動いていれば消す)
+  function syncFallback() {
+    if (!fallbackNote) return;
+    if (fallbackVisible({ on, isRemote, vvRunning })) fallbackNote.hidden = false;
+    else if (!on || vvRunning === true) fallbackNote.hidden = true;
   }
 
   function stopAll() {
@@ -77,11 +99,11 @@ if (sw) {
   }
 
   // 合成だけ(再生はしない)。失敗は null
-  async function fetchVv(text) {
+  async function fetchVv(text, spk = speaker) {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), TTS_WAIT_MS);
     try {
-      const r = await fetch('/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, speaker }), signal: ac.signal });
+      const r = await fetch('/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, speaker: spk }), signal: ac.signal });
       if (!r.ok) return null;
       return await r.blob();
     } catch { return null; } finally { clearTimeout(timer); }
@@ -89,19 +111,37 @@ if (sw) {
 
   // 再生中に次の1文を先に合成しておく(1文9〜11秒かかるので、文の間の間延びを減らす)
   let pre = null; // { text, speaker, p }
+  // 席の名前から話者を決める。候補は初めて必要になったときにエンジンから取る(取れなければ選んだ声1つ。失敗は60秒あけて再試行)
+  async function ensurePool() {
+    if (pool.length || Date.now() - poolAt < 60_000) return;
+    poolAt = Date.now();
+    try {
+      const r = await fetch('/voicevox/speakers', { cache: 'no-store' });
+      if (r.ok) pool = voicePool((await r.json()).speakers);
+    } catch { /* 選んだ声1つで読む */ }
+  }
+  const bossVoice = () => { const v = (snap?.members ?? []).find((m) => m?.seat === 'bucho')?.voice; return validId(v); };
+  const speakerOf = (it) => {
+    const bossBase = !speakerChosen && (!it.seat || it.seat === 'bucho') ? bossVoice() : null;
+    return bossBase ?? speakerForSeat(it.seat, pool, speaker);
+  };
   function prefetchNext() {
     if (isRemote || !queue.length) return;
-    if (pre && pre.text === queue[0] && pre.speaker === speaker) return;
-    pre = { text: queue[0], speaker, p: fetchVv(queue[0]) };
+    const spk = speakerOf(queue[0]);
+    if (pre && pre.text === queue[0].text && pre.speaker === spk) return;
+    pre = { text: queue[0].text, speaker: spk, p: fetchVv(queue[0].text, spk) };
   }
-  function takeVv(text) {
-    const hit = pre && pre.text === text && pre.speaker === speaker ? pre.p : null;
+  function takeVv(it) {
+    const spk = speakerOf(it);
+    const hit = pre && pre.text === it.text && pre.speaker === spk ? pre.p : null;
     pre = null;
-    return hit ?? fetchVv(text);
+    return hit ?? fetchVv(it.text, spk);
   }
 
-  async function viaVoicevox(text, my) {
-    const blob = await takeVv(text);
+  async function viaVoicevox(it, my) {
+    if (it.seat) await ensurePool();
+    const spk = speakerOf(it);
+    const blob = await takeVv(it);
     if (!blob) return false;
     if (my !== epoch) return true;
     prefetchNext();
@@ -115,6 +155,8 @@ if (sw) {
         a.play().catch(reject);
       });
       usedVv = true;
+      usedSpeakers.add(spk);
+      if (fallbackNote) fallbackNote.hidden = true;
       refreshUi();
       return true;
     } catch { return false; } finally { URL.revokeObjectURL(url); }
@@ -206,17 +248,22 @@ if (sw) {
     const my = epoch;
     try {
       while (queue.length && my === epoch) {
-        const text = queue.shift();
+        const it = queue.shift();
         let ok = false;
-        if (!isRemote) ok = await viaVoicevox(text, my);
-        if (!ok && my === epoch) { usedVv = false; refreshUi(); await viaBrowser(text, my); }
+        if (!isRemote) ok = await viaVoicevox(it, my);
+        if (!ok && my === epoch) {
+          usedVv = false;
+          if (fallbackNote && !isRemote) fallbackNote.hidden = false; // 黙って声が変わらないよう、標準の声に落ちたことを出す
+          refreshUi();
+          await viaBrowser(it.text, my);
+        }
       }
     } catch { /* 無視 */ }
     if (my === epoch) playing = false;
   }
 
-  function enqueue(text) {
-    queue.push(text);
+  function enqueue(text, seat = null) {
+    queue.push({ text, seat: cleanSeat(seat) });
     while (queue.length > QUEUE_MAX) queue.shift(); // 古いものは捨てる
     if (playing) prefetchNext();
     pump();
@@ -229,28 +276,31 @@ if (sw) {
     if (olRow && wasOwn !== ownNow()) { olRow.hidden = !ownNow(); olBox.checked = onlineOn(); paintBrowserVoices(); } // 表示の種類が変わったら欄と声の一覧を直す
     if (!isRemote && vvSw && vvSw.hidden) { vvSw.hidden = false; vvRefresh(); } // PC の画面だけ。最初の1回、いまの状態を見る
     const list = Array.isArray(s?.talk) ? s.talk : [];
-    if (!on) { markSeen(); return; }
+    if (!on || awaitGesture || !primed) { markSeen(); if (on && !awaitGesture) primed = true; return; }
     for (const t of list) {
       const k = keyOf(t);
       if (seen.has(k)) continue;
       seen.add(k);
       const text = clipRedacted(speechText(redactText(t?.text)), Infinity);
-      if (text) enqueue(text);
+      if (text) enqueue(text, t?.seat);
     }
     for (const a of answersOf(s).slice().reverse()) { // 古い順に読む(回答は新しい順で入っている)
       const k = ansKeyOf(a);
       if (seen.has(k)) continue;
       seen.add(k);
       const text = clipRedacted(speechText(redactText(a?.answer)), Infinity);
-      if (text) enqueue(`ご相談への回答です。${text}`);
+      if (text) enqueue(`ご相談への回答です。${text}`, a?.seat);
     }
     if (seen.size > 400) markSeen();
   }
 
   sw.addEventListener('click', () => {
     on = !on;
+    primed = true;
+    awaitGesture = false;
+    hint.hidden = true;
     lsSet(KEY_ON, on ? '1' : '0');
-    if (on) { markSeen(); hint.hidden = true; try { window.speechSynthesis?.getVoices(); } catch { /* 無視 */ } } else { stopAll(); }
+    if (on) { markSeen(); hint.hidden = true; try { window.speechSynthesis?.getVoices(); } catch { /* 無視 */ } if (!isRemote) void vvRefresh(); } else { stopAll(); }
     refreshUi();
   });
   gear.addEventListener('click', () => {
@@ -260,7 +310,7 @@ if (sw) {
   });
   spk.addEventListener('change', () => {
     const n = validId(spk.value);
-    if (n !== null) { speaker = n; lsSet(KEY_SPK, String(n)); usedVv = false; }
+    if (n !== null) { speaker = n; speakerChosen = true; lsSet(KEY_SPK, String(n)); usedVv = false; usedSpeakers.clear(); }
     refreshUi();
     if (voiceSel && !voiceSel.disabled && voiceSel.querySelector(`option[value="${speaker}"]`)) voiceSel.value = String(speaker);
   });
@@ -278,6 +328,8 @@ if (sw) {
   function vvRender(st) {
     if (!vv || !st) return;
     const running = st.running === true;
+    vvRunning = running;
+    syncFallback();
     const starting = st.starting === true && !running;
     vvManaged = st.managed === true;
     if (running && !voicesLoaded) loadVoices();
@@ -304,7 +356,7 @@ if (sw) {
       const j = await r.json();
       vvRender(j.status ?? j);
       return j;
-    } catch { vvState.textContent = '確認できません'; vvOn.disabled = true; vvOff.disabled = true; return null; }
+    } catch { vvRunning = false; syncFallback(); vvState.textContent = '確認できません'; vvOn.disabled = true; vvOff.disabled = true; return null; }
   }
   const vvRefresh = () => vvCall('/voicevox', 'GET');
   if (vvSw) vvSw.addEventListener('click', () => { if (vvSw.disabled) return; vvSw.disabled = true; vvCall(vvSw.getAttribute('aria-checked') === 'true' ? '/voicevox/stop' : '/voicevox/start', 'POST'); });
@@ -351,7 +403,7 @@ if (sw) {
   }
   if (voiceSel) voiceSel.addEventListener('change', () => {
     const n = validId(voiceSel.value);
-    if (n !== null) { speaker = n; lsSet(KEY_SPK, String(n)); usedVv = false; refreshUi(); playSample(); } // 選んだ瞬間に表示を変え、その声で試し聞きを鳴らす
+    if (n !== null) { speaker = n; speakerChosen = true; lsSet(KEY_SPK, String(n)); usedVv = false; usedSpeakers.clear(); refreshUi(); playSample(); } // 選んだ瞬間に表示を変え、その声で試し聞きを鳴らす
   });
   let tryAudio = null;
   async function playSample() {
@@ -372,7 +424,13 @@ if (sw) {
   }
   if (tryBtn) tryBtn.addEventListener('click', playSample);
 
-  hint.hidden = lsGet(KEY_ON) !== '1';
+  hint.textContent = RESUME_NOTICE;
+  hint.hidden = !awaitGesture;
+  if (awaitGesture) {
+    // 画面のどこかを1回押したら、元の設定(ON)のまま再開する。押す前の発言は読まない
+    const resume = () => { if (!awaitGesture) return; awaitGesture = false; hint.hidden = true; markSeen(); primed = true; };
+    for (const t of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(t, resume, true);
+  }
   refreshUi();
 
   window.addEventListener('mimamori:snapshot', (e) => { try { if (e.detail) onSnapshot(e.detail); } catch { /* 無視 */ } });

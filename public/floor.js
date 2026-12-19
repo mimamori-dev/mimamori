@@ -9,6 +9,7 @@ import { mountApprove } from './approve.js';
 import { mountSpeech } from './speech.js';
 import { mountMobile } from './mobile.js';
 import { mountExchange } from './exchange.js';
+import { mountMeeting } from './meeting.js';
 import { mountRemote } from './remote-ui.js';
 
 // フロアの画面の骨組み(固定の文字だけ。サーバーの値は入れない)
@@ -56,7 +57,8 @@ const FLOOR_HTML = `
       <button id="tts-vv-sw" class="tts-sw tts-vvsw" type="button" role="switch" aria-checked="false" title="VOICEVOX エンジンを起動・停止します" hidden>🎙 VOICEVOX <b id="tts-vv-sw-state">…</b></button>
       <span id="tts-credit" class="tts-credit" hidden></span>
     </div>
-    <p id="tts-hint" class="tts-hint" hidden>前回はONでした。使うときはスイッチを押してください</p>
+    <p id="tts-hint" class="tts-hint" hidden>画面のどこかを押すと、読み上げを再開します</p>
+    <p id="tts-fallback" class="tts-hint" role="status" hidden>VOICEVOXに繋がらないため標準の声で読みます</p>
     <div id="tts-cfg" class="tts-cfg" hidden>
       <label for="tts-voice">声(VOICEVOX・名前で選べます)</label>
       <div class="tts-voice-row">
@@ -248,10 +250,11 @@ export function mountFloor(container, key, { onBack = () => {}, name = '' } = {}
     // ストリームを張る前に、受け取る側を先に付ける(最初の snapshot を取りこぼさない)
     mountAttention(scope);
     mountPanels(scope);
-    mountApprove(scope);
+    mountApprove(scope, { key });
     mountSpeech(scope);
     mountMobile(scope, { lite });
     mountExchange(scope);
+    mountMeeting(scope);
     mountRemote(scope);
     disposeOffice = startOffice(container, { key, name, lite });
   } catch (err) {

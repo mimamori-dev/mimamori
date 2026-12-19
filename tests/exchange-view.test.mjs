@@ -161,7 +161,7 @@ test('画面の配線: 席のクリック・名札・通信簿・詳細パネル
   assert.match(ex, /redactText/);
   assert.ok(!/innerHTML/.test(ex), '文字は textContent で入れる');
   assert.match(ex, /s\.own/, '良かった点・直す点・作業名は自分用だけ');
-  assert.match(ex, /card\.hidden = !b/, '評価が無ければ通信簿の欄を出さない');
+  assert.match(ex, /まだ評価がありません/, '評価が無いフロアでも通信簿の欄を出し、「まだ評価がありません」と書く');
   assert.match(pub('style.css'), /\.xc-row\.low/);
   assert.match(pub('mobile.js'), /li\.dataset\.seat = m\.seat/);
 });

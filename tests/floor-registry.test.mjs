@@ -71,10 +71,12 @@ test('自分用の表示の名前(ownNameOf)は開いたフォルダの名前(�
 test('決められないイベントは捨てる: 相対パス・transcript が読む場所の外・別プロジェクトを指す・未知の宣言・上限', () => {
   const { reg } = mk({ strict: true });
   const a = mkProj('a1'); const b = mkProj('b1');
+  // 手がかりが無いものは捨てる。相対の cwd は(セッションの印はあるので)捨てず、実在の階の名前を借りない「フロア不明」に出す(2026-12-12)
   assert.equal(reg.resolveFloor({}).status, 400);
-  assert.equal(reg.resolveFloor({ cwd: 'relative/dir' }).status, 400);
+  assert.equal(reg.resolveFloor({ cwd: 'relative/dir' }).floor.info.id, '_unknown');
   assert.equal(reg.resolveFloor({ cwd: a, transcriptPath: path.join(tmp, 'elsewhere', 's.jsonl') }).status, 400);
-  assert.equal(reg.resolveFloor({ cwd: a, transcriptPath: tpath(b) }).status, 409);
+  // cwd(④)は transcript の名前(⑤)より強い: 食い違っても cwd の階に入る(設計書 floor-design.md 1章。409 で捨てない)
+  assert.equal(reg.resolveFloor({ cwd: a, transcriptPath: tpath(b) }).floor.info.root, a);
   assert.equal(reg.resolveFloor({ project: 'nonexistent' }).status, 404);
   assert.equal(reg.resolveFloor({ project: 'demo' }).status, 404, '従来のサンプルには流さない');
   for (let i = 0; i < MAX_FLOORS; i++) reg.resolveFloor({ cwd: mkProj(`p${i}`) });
@@ -83,14 +85,15 @@ test('決められないイベントは捨てる: 相対パス・transcript が�
   assert.ok(reg.resolveFloor({ cwd: mkProj('p3') }).floor, '既存のフロアは上限でも使える');
 });
 
-test('transcript だけでも別のフロアになり、同じ transcript は同じフロアに入る', () => {
+test('transcript の名前だけでは階を作らない(設計書 1章)。既にある階の根の変換名と完全一致で候補が1つのときだけ、その階に入る', () => {
   const { reg } = mk({ strict: true });
   const root = proj('onlytp');
-  const r1 = reg.resolveFloor({ transcriptPath: tpath(root, 'a.jsonl') });
+  assert.equal(reg.resolveFloor({ transcriptPath: tpath(root, 'a.jsonl') }).status, 400, '階が無ければ作らず捨てる');
+  assert.equal(reg.floors.size, 0);
+  const f = reg.resolveFloor({ cwd: root }).floor;
   const r2 = reg.resolveFloor({ transcriptPath: tpath(root, 'b.jsonl') });
-  assert.ok(r1.floor);
-  assert.equal(r1.floor, r2.floor);
-  assert.equal(r1.floor.info.root, null);
+  assert.equal(r2.floor, f, '既にある階と完全一致なら入る');
+  assert.equal(reg.resolveFloor({ transcriptPath: path.join(allowedRoot, claudeDirName(root) + '-ext', 's.jsonl') }).status, 400, '前方一致だけでは入らない');
 });
 
 test('名前の設定: 前後の空白・制御文字・長すぎ・タグを断り、フロアごとに別のファイルに保存する', () => {
@@ -485,4 +488,72 @@ test('ホームを根にした保存済みの階は、配下の別プロジェ�
   { const { data } = prepare(); const r = mk({ strict: true, dataDir: data, homeDir: home });
     const ids = others.map((o) => r.reg.resolveFloor({ cwd: o }).floor.info.id);
     assert.equal(new Set(ids).size, 4); }
+});
+
+test('CR-4 道具の引き当て(floorOfToolPlace)は読み取り専用: 階を作らず、隠れた階を出さず、動いた印も付けない。markActive だけが出す', () => {
+  const { reg } = mk({ strict: true });
+  const a = mkProj('tool-a');
+  assert.ok(reg.floorOfToolPlace(a).reason, '階がまだ無い場所は理由つきで断る(作らない)');
+  assert.equal(reg.floors.size, 0);
+  const f = reg.resolveFloor({ cwd: a }).floor;
+  f.hidden = true;
+  assert.equal(reg.floorOfToolPlace(path.join(a, 'x')).floor, f);
+  assert.equal(f.hidden, true, '引き当てだけでは隠れた階を出さない(待ち受けの呼び出しで階が動いたことにならない)');
+  reg.markActive(f);
+  assert.equal(f.hidden, false);
+  assert.ok(reg.floorOfToolPlace('relative/path').reason);
+});
+
+// ST-1: OneDrive 配下の existsSync が混雑で遅くても、同じ場所の根は一定時間覚えて、毎回ファイルシステムへ聞きに行かない
+test('projectRootOf: 遅い fs でも同じ cwd は1回目だけ遅く、以降は速い・期限後に再確認・存在の変化は期限切れで反映', async () => {
+  const { projectRootOf: rootOf, clearRootCache, ROOT_CACHE_TTL_MS } = await import('../lib/floor-registry.mjs');
+  assert.equal(typeof clearRootCache, 'function');
+  const home = fs.mkdtempSync(path.join(tmp, 'rc-home-'));
+  const proj = path.join(home, 'work', 'キャッシュ試験');
+  fs.mkdirSync(path.join(proj, 'sub'), { recursive: true });
+  const real = fs.existsSync;
+  let calls = 0;
+  const DELAY = 40;
+  fs.existsSync = (p) => { calls++; const t = Date.now(); while (Date.now() - t < DELAY) { /* 遅い fs のまね */ } return real(p); };
+  try {
+    clearRootCache();
+    let clock = 1_000_000;
+    const now = () => clock;
+    const cwd = path.join(proj, 'sub');
+    const t0 = Date.now();
+    assert.equal(rootOf(cwd, home, { now }), cwd, '印が無ければ cwd 自身');
+    const first = Date.now() - t0;
+    const callsAfterFirst = calls;
+    assert.ok(callsAfterFirst > 0 && first >= DELAY, '1回目は遅い fs へ聞きに行く');
+    const t1 = Date.now();
+    for (let i = 0; i < 19; i++) assert.equal(rootOf(cwd, home, { now }), cwd);
+    assert.equal(calls, callsAfterFirst, '期限内の19回は fs を呼ばない');
+    assert.ok(Date.now() - t1 < DELAY, '期限内の19回は速い');
+    // 存在が変わっても、期限内は覚えた値。期限が切れたら反映
+    fs.mkdirSync(path.join(proj, '.claude', 'agents'), { recursive: true });
+    assert.equal(rootOf(cwd, home, { now }), cwd, '期限内はまだ古い答え');
+    clock += ROOT_CACHE_TTL_MS + 1;
+    assert.equal(rootOf(cwd, home, { now }), proj, '期限が切れたら再確認して新しい根');
+    assert.ok(calls > callsAfterFirst, '期限後に再確認した');
+  } finally { fs.existsSync = real; clearRootCache(); }
+});
+
+test('CR2-1: 保存した階の場所がネットワーク(UNC)でも、起動時の復元が落ちず fs をその場所に呼ばない', () => {
+  const data = fs.mkdtempSync(path.join(tmp, 'data-'));
+  const dir = path.join(data, 'floors');
+  fs.mkdirSync(dir, { recursive: true });
+  const unc = '\\\\srv-test\\share\\proj';
+  const file = path.join(dir, 'a'.repeat(24) + '.json');
+  fs.writeFileSync(file, JSON.stringify({ no: 1, name: null, color: null, root: unc }));
+  const touched = [];
+  const orig = { stat: fs.statSync, exists: fs.existsSync, lstat: fs.lstatSync, read: fs.readdirSync };
+  const spy = (fn) => (p, ...a) => { if (typeof p === 'string' && /srv-test/.test(p)) touched.push(p); return fn(p, ...a); };
+  fs.statSync = spy(orig.stat); fs.existsSync = spy(orig.exists); fs.lstatSync = spy(orig.lstat); fs.readdirSync = spy(orig.read);
+  try {
+    const r = mk({ strict: true, dataDir: data });
+    assert.doesNotThrow(() => r.reg.init({ restore: true }));
+    assert.equal(r.reg.visible().length, 0);
+  } finally { fs.statSync = orig.stat; fs.existsSync = orig.exists; fs.lstatSync = orig.lstat; fs.readdirSync = orig.read; }
+  assert.deepEqual(touched, []);
+  assert.ok(fs.existsSync(file), '保存ファイルは消さない');
 });

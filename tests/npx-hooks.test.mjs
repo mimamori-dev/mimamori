@@ -85,3 +85,10 @@ test('hooks --help は npx の置き場からでも読める', async () => {
   try { assert.equal(await hooksMain(['--help'], String.raw`C:\x\npm-cache\_npx\abc\node_modules\mimamori`), 0); } finally { console.log = orig; }
   assert.match(outs.join('\n'), /--dry-run/);
 });
+
+test('hook が起こすサーバーには、OS に要る変数とサーバーの設定だけを渡す(プロジェクトの根・拡張・階の指定は引き継がない)', () => {
+  const env = { PATH: '/bin', USERPROFILE: 'C:/home', OFFICE_DATA_DIR: '/d', OFFICE_PROJECT_ROOT: '/proj', OFFICE_EXT_DIR: '/ext', OFFICE_FLOOR: 'fl-x', OFFICE_PROJECT: 'p', OFFICE_PROJECTS_DIR: '/pp', OFFICE_REMOTE: '1', OFFICE_REMOTE_DIR: '/r', OFFICE_FLOOR_STOW_DAYS: '7', CLAUDE_PROJECT_DIR: '/proj' };
+  const e = serverEnv({ pkgDir: '/home/u/src/mimamori', port: 4400, env });
+  assert.deepEqual(Object.keys(e).sort(), ['OFFICE_DATA_DIR', 'OFFICE_FLOOR_STOW_DAYS', 'OFFICE_PORT', 'OFFICE_PROJECTS_DIR', 'OFFICE_REMOTE', 'OFFICE_REMOTE_DIR', 'PATH', 'USERPROFILE']);
+  assert.equal(e.OFFICE_PORT, '4400');
+});

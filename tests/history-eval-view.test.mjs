@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { startTestServer, raw, openSse, OWN } from './helpers.mjs';
 import { publicSnapshot, createViewPolicy, EXCHANGE_TEXT, EVAL_LABELS } from '../lib/public-view.mjs';
 import { readEvaluations, latestByTarget, bossReport } from '../lib/evaluations.mjs';
+import { DEFAULT_PROJECT } from '../lib/projects.mjs';
 
 // 0.3.5 段2-B: やりとり履歴と評価の表示の安全。値はすべて架空
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -185,8 +186,8 @@ async function fakeServer(ids) {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   return { port: srv.address().port, urls, close: () => new Promise((r) => srv.close(r)) };
 }
-const runWait = (port, seenFile) => new Promise((resolve) => {
-  const p = spawn(process.execPath, [path.join(here, '..', 'tools', 'wait-instruction.mjs')], { env: { ...process.env, OFFICE_PORT: String(port), OFFICE_WAIT_SEC: '0.1', OFFICE_RETRY_MS: '50', OFFICE_WAIT_SEEN_FILE: seenFile }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+const runWait = (port, seenFile, floor = null) => new Promise((resolve) => {
+  const p = spawn(process.execPath, [path.join(here, '..', 'tools', 'wait-instruction.mjs')], { env: { ...process.env, OFFICE_PORT: String(port), OFFICE_WAIT_SEC: '0.1', OFFICE_RETRY_MS: '50', OFFICE_WAIT_SEEN_FILE: seenFile, ...(floor ? { OFFICE_FLOOR: floor } : {}) }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let out = '';
   p.stdout.on('data', (c) => { out += c; });
   const timer = setTimeout(() => p.kill(), 15_000);
@@ -226,10 +227,12 @@ test('待ち受け: 記録ファイルが壊れていても落ちずに受け取
 test('待ち受け: 本物のサーバーでも ack 付きの要求を受けて、同じ指示を二度渡さない', { timeout: 30_000 }, async () => {
   await withServer(newRoot(), async (s) => {
     const seenFile = path.join(dir, 'seen-real.json');
-    const { id } = JSON.parse((await raw(s.port, '/instruction', { method: 'POST', headers: { ...J, ...OWN }, body: JSON.stringify({ text: '本物の指示' }) })).text);
-    const r = await runWait(s.port, seenFile);
+    // 階の決まり(設計書 11章): 画面の指示も待ち受けも階キーを付ける。キー無しは断られる
+    const key = DEFAULT_PROJECT; // 起動直後に1つだけある階(demo)の階キー
+    const { id } = JSON.parse((await raw(s.port, `/instruction?floor=${encodeURIComponent(key)}`, { method: 'POST', headers: { ...J, ...OWN }, body: JSON.stringify({ text: '本物の指示' }) })).text);
+    const r = await runWait(s.port, seenFile, key);
     assert.equal(r.out, `[Mimamori経由の社長の指示 id=${id}]\n本物の指示\n`);
-    assert.equal((await raw(s.port, `/instruction/next?wait=0.05&ack=${id}`)).status, 204);
+    assert.equal((await raw(s.port, `/instruction/next?floor=${encodeURIComponent(key)}&wait=0.05&ack=${id}`)).status, 204);
   });
 });
 

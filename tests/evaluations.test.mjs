@@ -117,3 +117,40 @@ test('BUG-01: 先頭に BOM があっても、CRLF・末尾改行なしでも、
   assert.equal(r.length, 2);
   assert.deepEqual(r.map((x) => x.total), [6, 7.5]);
 });
+
+import { scoreFromAdjust, BASE_SCORE } from '../lib/evaluations.mjs';
+import { publicEvaluations } from '../lib/public-view.mjs';
+import { adjustModel, bossCard } from '../public/exchange-view.js';
+
+test('加点・減点: 総合点が無ければ 7+加点-減点 で計算する', () => {
+  assert.equal(BASE_SCORE, 7);
+  const [e] = readEvaluations(root([mk({ total: undefined, bonus: [{ pts: 1, why: 'a' }, { pts: 0.5, why: 'b' }], penalty: [{ pts: -2, why: 'c' }] })]));
+  assert.equal(e.total, 6.5);
+  assert.deepEqual(e.bonus.map((x) => x.pts), [1, 0.5]);
+  assert.equal(e.penalty[0].pts, -2);
+});
+test('加点・減点: 0〜10 にクランプ', () => {
+  assert.equal(scoreFromAdjust([{ pts: 9 }], []), 10);
+  assert.equal(scoreFromAdjust([], [{ pts: -9 }, { pts: -3 }]), 0);
+  assert.equal(scoreFromAdjust([], [{ pts: 2 }]), 5); // 減点は符号がどちらでも減る
+});
+test('加点・減点: total があればそれを優先。既存の形式(加点なし)も読める', () => {
+  const r = readEvaluations(root([mk({ total: 8, bonus: [{ pts: 1, why: 'x' }] }), mk({ time: '2026-12-11T00:00:00Z' })]));
+  assert.equal(r[0].total, 8); assert.equal(r[1].total, 7.5); assert.deepEqual(r[1].bonus, []);
+  assert.deepEqual(readEvaluations(root([mk({ total: undefined })])), []); // 加点も total も無ければ従来どおり捨てる
+});
+test('加点・減点: 壊れた項目は捨てる。BOM付きでも読める', () => {
+  const r = readEvaluations(root(['﻿' + JSON.stringify(mk({ bonus: [{ pts: 'x' }, null, { pts: 1, why: 5 }], penalty: 'z' }))]));
+  assert.equal(r.length, 1); assert.deepEqual(r[0].bonus, [{ pts: 1, why: '' }]); assert.deepEqual(r[0].penalty, []);
+});
+test('加点・減点: 公開側は件数と点だけで理由の文を出さない', () => {
+  const [e] = readEvaluations(root([mk({ bonus: [{ pts: 1, why: '秘密の理由ABC' }], penalty: [{ pts: -2, why: '別の理由XYZ' }] })]));
+  const [b] = readEvaluations(root([boss('2026-12-10T10:00:00Z', 7, { bonus: [{ pts: 1, why: '部長理由QQQ' }] })]));
+  const pub = publicEvaluations({ staff: [{ seat: 's', latest: e, diff: { total: null, scores: {} } }], bossReport: { latest: b, total: 7, items: [], history: [] } });
+  const txt = JSON.stringify(pub);
+  assert.ok(!/ABC|XYZ|QQQ|why/.test(txt));
+  assert.deepEqual(pub.staff[0].bonus, { count: 1, pts: 1 }); assert.deepEqual(pub.staff[0].penalty, { count: 1, pts: -2 });
+  assert.deepEqual(pub.boss.bonus, { count: 1, pts: 1 });
+  assert.equal(adjustModel(pub.staff[0].penalty).items.length, 0);
+  assert.equal(bossCard({ boss: pub.boss }).bonus.count, 1);
+});

@@ -87,14 +87,16 @@ test('Claude Code が動くプロジェクトを自動で見つけてフロア�
 test('決められないイベントは捨てる(相対パス 400、読む場所の外の transcript 400、食い違い 409、demo 宛て 404)', async () => {
   await withServer(async (s, { allowedRoot }) => {
     const a = proj('only-a'); const b = proj('only-b');
-    assert.equal((await evPost(s, 'relative/dir')).status, 400);
+    assert.equal((await evPost(s, 'relative/dir')).status, 204, '相対パスは階の判定に使わず「フロア不明」へ');
     assert.equal((await evPost(s, undefined)).status, 400, 'cwd も transcript も無い');
     assert.equal((await evPost(s, a, { transcriptPath: path.join(tmp, 'outside', 's.jsonl') })).status, 400);
-    assert.equal((await evPost(s, a, { transcriptPath: path.join(allowedRoot, claudeDirName(b), 's.jsonl') })).status, 409);
+    assert.equal((await evPost(s, a, { transcriptPath: path.join(allowedRoot, claudeDirName(b), 's.jsonl') })).status, 204, 'cwd(④)は transcript の名前(⑤)より強い。食い違っても cwd の階に入る(設計書 1章)');
     assert.equal((await evPost(s, a, { project: 'demo' })).status, 404, '従来のサンプルには流さない');
     assert.equal((await evPost(s, a, { project: 'demo-1' })).status, 404);
     assert.equal((await evPost(s, a, { project: 'nonexistent' })).status, 404);
-    assert.equal((await get(s, '/building')).json.floors.length, 0, '捨てたイベントでフロアは増えない');
+    const fl = (await get(s, '/building')).json.floors;
+    assert.equal(fl.length, 2, '捨てたイベントでフロアは増えない(増えるのは「フロア不明」と、cwd の階の2つだけ)');
+    assert.ok(fl.some((f) => f.name === 'フロア不明'));
     assert.equal((await evPost(s, a, { transcriptPath: path.join(allowedRoot, claudeDirName(a), 's.jsonl') })).status, 204);
   });
 });

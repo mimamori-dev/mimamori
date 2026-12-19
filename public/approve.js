@@ -1,7 +1,8 @@
 // 重い承認カード(kind:'approve')。floor.js が張るフロアのストリーム(window の mimamori:snapshot)を読む。
 // 実コマンド・対象・補足などサーバー由来の文字は、すべて textContent で入れる(innerHTML は使わない=表示の偽装を防ぐ)。
 // 操作(POST)はPCの画面だけ。スマホ幅・遠隔では「PC画面で承認してください」を出し、ボタンは出さない。
-export function mountApprove(scope) {
+// key: 表示中の階のキー。承認の操作は、この階のカードにだけ届く(別の階のカードは触れない。設計書 floor-design.md 11章)
+export function mountApprove(scope, { key = null } = {}) {
 const { window, document, setInterval, setTimeout, requestAnimationFrame } = scope.globals;
 (() => {
   'use strict';
@@ -31,13 +32,13 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
   const TERMINAL = new Set(['rejected', 'expired']);
   // 標準の表示では、サーバーがコマンドの中身を送らない(許可リスト)。中身を見ずに承認しないよう、承認は「自分用の表示」でだけ行う(拒否はどちらでも可)
   const ownView = () => document.cookie.split(';').some((c) => c.trim() === 'mimamori_view=own');
-  const OWN_HINT = '標準の表示ではコマンドの中身を出していません。承認するときは「⚙ 通知・読み上げの設定」の「👁 自分用の表示」をONにして、中身を確かめてください(拒否はこのままできます)';
+  const OWN_HINT = '標準の表示ではコマンドの中身を出していません。承認するときは「⚙ 通知・読み上げの設定」の「👁 自分用の表示」をONにして、中身を確かめてください(撮影用の表示では承認・拒否のボタンを出しません)';
 
   async function post(path, body) {
     if (busy) return;
     busy = true; errMsg = '';
     try {
-      const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const r = await fetch(key ? `${path}?floor=${encodeURIComponent(key)}` : path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       if (!r.ok) errMsg = r.status === 403 ? 'PC本人の画面の操作として受け付けられませんでした(画面を読み込み直してください)'
         : r.status === 409 ? 'すでに状態が変わっています(画面を見直してください)'
         : r.status === 400 ? '確認の語が違います'
@@ -94,9 +95,10 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
     const bar = el('div', 'ap-bar');
     const mk = (cls, text, fn) => { const b = el('button', `ap-btn ${cls}`, text); b.type = 'button'; b.addEventListener('click', fn); return b; };
     const spacer = el('span', 'ap-gap');
-    if (!ownView() && (step === 'card' || step === 'mismatch' || step === 'confirm')) {
+    if (!ownView()) {
+      // 撮影モード・標準の表示では承認・拒否とも操作ボタンを描かない(NT-12・SH-11。画面共有での押し間違いを防ぐ)
       box.append(el('p', 'ap-pc', OWN_HINT));
-      bar.append(mk('deny', '拒否', () => post('/approve-cancel', { id: a.id })));
+      return;
     } else if (step === 'card' || step === 'mismatch') {
       bar.append(mk('deny', '拒否', () => post('/approve-cancel', { id: a.id })), spacer, mk('go', '承認へ進む', () => post('/approve-step', { id: a.id })));
     } else if (step === 'confirm') {

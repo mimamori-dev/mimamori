@@ -5,6 +5,7 @@
 // 題・一言に金額・個人情報を入れない。外部へのアップロードはしない。
 import http from 'node:http';
 import path from 'node:path';
+import { toolFloor, withQuery } from '../lib/tool-floor.mjs';
 
 const port = Number(process.env.OFFICE_PORT ?? 4317);
 if (!Number.isInteger(port) || port < 1 || port > 65535) process.exit(2);
@@ -19,15 +20,14 @@ if (!input || typeof input !== 'object' || Array.isArray(input)) { process.stder
 const p = typeof input.path === 'string' && input.path ? path.resolve(input.path) : input.path;
 const body = Buffer.from(JSON.stringify({ title: input.title, path: p, kind: input.kind, note: input.note, sns: input.sns, category: input.category, postText: input.postText }), 'utf8');
 
-// フロアID。サーバーは ?floor= を ?project= より先に見る
-const floorOf = (v) => (v == null ? '' : typeof v === 'string' ? v : '?'); // 文字列以外はおかしな値として扱う
-const floorRaw = [floorOf(input.floor), floorOf(input.project), floorOf(process.env.OFFICE_FLOOR), floorOf(process.env.OFFICE_PROJECT)].find((v) => v !== '') ?? '';
-const floorOk = /^[A-Za-z0-9_-]{1,64}$/.test(floorRaw);
-if (floorRaw && !floorOk) { process.stderr.write('フロアの指定が正しくないため、登録しませんでした\n'); process.exit(2); } // 既定のフロアへ黙って入れると取り違えに気づけない
-const query = floorOk ? `?floor=${encodeURIComponent(floorRaw)}` : '';
+// 送り先の階: JSON の floor・project > 環境変数 OFFICE_FLOOR・OFFICE_PROJECT > --cwd > 起動場所(CLAUDE_PROJECT_DIR) > 今の作業フォルダ。
+// 文字列以外・おかしな値は登録せず終了コード2(既定のフロアへ黙って入れると取り違えに気づけない)。場所から決められなければサーバーが理由つきで断る
+const fv = (v) => (v == null ? '' : typeof v === 'string' ? v : '?');
+const tf = toolFloor({ argv: process.argv.slice(2), explicit: [fv(input.floor), fv(input.project)].filter((v) => v !== '') });
+if (tf.error) { process.stderr.write(`階を決められなかったため、登録しませんでした: ${tf.error}\n`); process.exit(2); }
 
 const r = await new Promise((resolve) => {
-  const req = http.request({ host: '127.0.0.1', port, path: `/deliverable${query}`, method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': body.length }, timeout: 5000 }, (res) => {
+  const req = http.request({ host: '127.0.0.1', port, path: withQuery('/deliverable', tf.query), method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': body.length }, timeout: 5000 }, (res) => {
     const out = [];
     res.on('data', (c) => out.push(c));
     res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(out).toString('utf8') }));

@@ -93,7 +93,7 @@ test('state: say は部長の愛称で最大100件・1500字に切る。サブ�
   assert.equal(local.at(-1).text.length, 1500);
   assert.equal(local[0].text, '発言6');
   assert.equal(local.at(-1).who, s.seats.get('bucho').nickname);
-  assert.deepEqual(Object.keys(local[0]).sort(), ['text', 'ts', 'who']);
+  assert.deepEqual(Object.keys(local[0]).sort(), ['seat', 'text', 'ts', 'who']);
   assert.ok(!('talk' in snapshotAny(s)));
   assert.ok(!JSON.stringify(snapshotAny(s)).includes('発言'));
   assert.equal(snapshot(s, Date.now(), { local: true }).log.some((l) => l.text.includes('発言')), false);

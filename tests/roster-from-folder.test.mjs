@@ -239,3 +239,10 @@ test('開発部・調査部があふれたら、使われていない別の部�
     assert.ok(r.members.length < 1 + 1 + 8 + 1, '入りきらない分は座らせない');
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
+
+test('CR-6 担当が32人を超えても、階の中の愛称は重ならず数字を含まない', () => {
+  const members = [{ type: 'bucho', name: '部長', nickname: '部長' }, ...Array.from({ length: 50 }, () => ({ type: 'implementer', name: '実装担当', nickname: 'x' }))];
+  const out = nameMembers(members, path.join(os.tmpdir(), 'cr6-架空')).map((m) => m.nickname);
+  assert.equal(new Set(out).size, out.length);
+  assert.ok(out.every((n) => !/[0-9０-９]/.test(n)));
+});

@@ -65,7 +65,8 @@ test('state: サブエージェントは自分の席・カードだけに付き�
   applyEvent(s, ev('subagent_start', { agentId: 'a1', agentType: 'implementer' }));
   applyEvent(s, hook(todos('completed', 'pending'), { agent_id: 'a1', agent_type: 'implementer' }));
   assert.equal(member(s, 'implementer').progress.pct, 50);
-  assert.equal(member(s, 'bucho').progress, null);
+  assert.equal(member(s, 'bucho').progress.basis, 'agents'); // 部長に一覧は無いが、出した担当の数(1人・0人完了)は数えられる
+  assert.equal(member(s, 'bucho').progress.pct, 0);
   const cards = local(s).board;
   assert.equal(cards.find((c) => c.title === '実装する').pct, 50);
   assert.equal(cards.find((c) => c.owner === '部長').pct, undefined);
@@ -86,8 +87,15 @@ test('state: 委任の記録が無い担当も自分の席に付く。stop と�
   assert.equal(member(s, 'bucho').progress, null);
   applyEvent(s, hook(todos('completed', 'pending')));
   applyEvent(s, ev('stop', { text: '社長に報告' }));
-  assert.equal(member(s, 'bucho').progress, null);
+  assert.equal(snapshot(s, 2000).members.find((m) => m.seat === 'bucho').progress.pct, 50); // 未完の一覧は区切り(Stop)では消さない
+  applyEvent(s, hook(todos('completed', 'completed')));
+  applyEvent(s, ev('stop', { text: '社長に報告' }));
+  assert.equal(member(s, 'bucho').progress, null); // 全部完了なら消える
   assert.ok(local(s).board.every((c) => c.pct === undefined));
+  applyEvent(s, ev('prompt', { text: '依頼', title: '作業' }));
+  applyEvent(s, { ...hook(todos('completed', 'pending')), ts: 1000 });
+  applyEvent(s, ev('stop', { text: '区切り', ts: 1000 + 31 * 60 * 1000 }));
+  assert.equal(member(s, 'bucho').progress, null); // 30分更新が無ければ消える
   applyEvent(s, ev('prompt', { text: '依頼', title: '作業' }));
   applyEvent(s, hook(todos('completed')));
   applyEvent(s, ev('prompt', { text: '次', title: '次' }));

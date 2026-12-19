@@ -9,6 +9,7 @@ const openSse = (s, o = {}) => openSseStd(s, { ...o, headers: { ...OWN, ...(o.he
 const raw = (port, p, o = {}) => rawStd(port, p, { ...o, headers: { ...OWN, ...(o.headers ?? {}) } });
 
 import { loadSns, saveSns } from '../lib/sns-store.mjs';
+import { restoreSnsDeliverable } from '../lib/state.mjs';
 
 // 遠隔(スマホ)の口は既定で無効。このファイルは遠隔の動作も確かめるので有効(OFFICE_REMOTE=1)にする
 process.env.OFFICE_REMOTE = '1';
@@ -111,7 +112,7 @@ test('永続化: 再起動しても SNS用だけが残り、投稿済み・投�
   }, { snsFile });
   const saved = JSON.parse(fs.readFileSync(snsFile, 'utf8'));
   assert.equal(saved.projects.demo.length, 2);
-  assert.deepEqual(Object.keys(saved.projects.demo[0]).sort(), ['createdAt', 'fileName', 'id', 'kind', 'note', 'path', 'postText', 'posted', 'postedAt', 'title']);
+  assert.deepEqual(Object.keys(saved.projects.demo[0]).sort(), ['createdAt', 'fileName', 'id', 'kind', 'note', 'path', 'postText', 'posted', 'postedAt', 'status', 'title']);
   await withServer(async (s) => {
     const sn = await snapOf(s);
     assert.equal(sn.deliverables.length, 2);
@@ -126,6 +127,47 @@ test('永続化: 再起動しても SNS用だけが残り、投稿済み・投�
     assert.equal(r.status, 201);
     assert.equal(new Set((await snapOf(s)).deliverables.map((x) => x.id)).size, 3);
   }, { snsFile });
+});
+
+test('永続化: 差し戻し・承認が保存ファイルに残り、再起動後も戻る。猶予中は保存せず、消すと保存から消える', async () => {
+  const snsFile = newFile();
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let rej, apr, pend, mid;
+  await withServer(async (s) => {
+    const idOf = async () => JSON.parse((await reg(s, 'SNS/成果物/画像.png', { sns: true })).text).id;
+    rej = await idOf(); apr = await idOf(); pend = await idOf(); mid = await idOf();
+    await post(s, '/deliverable-reject', { id: rej });
+    await post(s, '/deliverable-approve', { id: apr });
+    await sleep(250);
+    await post(s, '/deliverable-reject', { id: mid }); // 猶予中のまま閉じる
+    const during = JSON.parse(fs.readFileSync(snsFile, 'utf8')).projects.demo.find((x) => x.id === mid);
+    assert.equal(during.status, null);
+  }, { snsFile, deliverableGraceMs: 100 });
+  const saved = Object.fromEntries(JSON.parse(fs.readFileSync(snsFile, 'utf8')).projects.demo.map((x) => [x.id, x.status]));
+  assert.equal(saved[rej], 'rejected');
+  assert.equal(saved[apr], 'approved');
+  assert.equal(saved[pend], null);
+  await withServer(async (s) => {
+    const st = Object.fromEntries((await snapOf(s)).deliverables.map((x) => [x.id, x.status]));
+    assert.equal(st[rej], 'rejected');
+    assert.equal(st[apr], 'approved');
+    assert.equal(st[pend], 'new');
+    // 差し戻し済みを消すと保存からも消える
+    assert.equal((await post(s, '/deliverable-dismiss', { id: rej })).status, 204);
+    await sleep(250);
+  }, { snsFile });
+  assert.ok(!JSON.parse(fs.readFileSync(snsFile, 'utf8')).projects.demo.some((x) => x.id === rej));
+});
+
+test('後方互換: status の無い古い保存は new で読める。不正な status も new', () => {
+  const f = newFile();
+  saveSns(f, 'demo', [{ id: 'v1', title: 't', path: '/x/a.png', kind: 'image', createdAt: 1 }]);
+  const all = JSON.parse(fs.readFileSync(f, 'utf8'));
+  delete all.projects.demo[0].status;
+  all.projects.demo.push({ ...all.projects.demo[0], id: 'v2', status: 'approving' });
+  fs.writeFileSync(f, JSON.stringify(all));
+  const st = { deliverables: [], nextDeliverableId: 1 };
+  assert.deepEqual(loadSns(f, 'demo').map((x) => restoreSnsDeliverable(st, x).status), ['new', 'new']);
 });
 
 test('保存・読み込みの失敗は画面に分かる形(snsError)で出て、サーバーは落ちない', async () => {

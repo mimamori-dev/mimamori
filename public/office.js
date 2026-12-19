@@ -1,10 +1,16 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { redactPaths, redactText, clipRedacted } from '/shared/redact.mjs'; // サーバーと同じ伏せ字の実装(二重実装しない)
+import { fmtK } from './fmt-tokens.js';
+import { redactPaths, redactText, clipRedacted, stripPasteMarks } from '/shared/redact.mjs'; // サーバーと同じ伏せ字の実装(二重実装しない)
 import { createArrivalTracker, ARRIVAL_TEXT, counterText, closingText } from './arrival.js';
+import { tagRestText } from './rest-seat.js';
+import { tagHead, withRole, groupWorking, mergeSameBubbles, capByPriority, OVERLAY_MAX } from './role-label.js';
 import { createScope } from './floor-scope.js';
-import { progressModel } from './progress-view.js';
+import { resolveTagLayout } from './tag-layout.js';
+import { planSeats } from './seat-plan.js';
+import { progressModel, boardProgressText, boardNameText, breakEta, boardShort } from './progress-view.js';
+import { seatPlan } from './meeting-view.js';
 import { bubbleText, freshExchange, staffScore, bossCard, fmtScore, listenText, isOwnView } from './exchange-view.js';
 
 // 1つのフロアのオフィス画面を作る(import しただけでは何も接続しない)。戻り値の dispose で、タイマー・イベント・EventSource・WebGL を全部捨てる。
@@ -363,8 +369,11 @@ function buildSeat(seatId, cfg) {
 
   const body = new THREE.Group();
   root.add(body);
-  mesh(new THREE.CylinderGeometry(0.3, 0.42, 0.75, 10), mat(cfg.color), 0, 1.0, 0, body);
-  mesh(new THREE.SphereGeometry(0.42, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), mat(cfg.color), 0, 1.36, 0, body).scale.y = 0.35;
+  const tintMeshes = []; // 部長の色が変わったとき(自動交代)に塗り直す部品
+  tintMeshes.push(mesh(new THREE.CylinderGeometry(0.3, 0.42, 0.75, 10), mat(cfg.color), 0, 1.0, 0, body));
+  const dome = mesh(new THREE.SphereGeometry(0.42, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), mat(cfg.color), 0, 1.36, 0, body);
+  dome.scale.y = 0.35;
+  tintMeshes.push(dome);
   const head = new THREE.Group();
   head.position.set(0, 1.82, 0);
   body.add(head);
@@ -391,7 +400,7 @@ function buildSeat(seatId, cfg) {
     const pivot = new THREE.Group();
     pivot.position.set(sx * 0.4, 1.2, 0.05);
     body.add(pivot);
-    mesh(box(0.16, 0.16, 0.6), mat(cfg.color), 0, -0.12, 0.28, pivot);
+    tintMeshes.push(mesh(box(0.16, 0.16, 0.6), mat(cfg.color), 0, -0.12, 0.28, pivot));
     mesh(new THREE.SphereGeometry(0.1, 8, 6), mat(SKIN), 0, -0.12, 0.6, pivot);
     pivot.rotation.x = 0.35;
     return pivot;
@@ -420,6 +429,7 @@ function buildSeat(seatId, cfg) {
   sc.hidden = true;
   const tok = el('span', 'tok');
   const role = el('span', 'r');
+  const rest = el('span', 'rs'); // 動いていない席の「お休み中・次の出番:…」
   const pg = el('span', 'pg');
   pg.hidden = true;
   const pgBar = el('i', 'pg-bar');
@@ -427,7 +437,9 @@ function buildSeat(seatId, cfg) {
   const pgEta = el('em', 'pg-eta');
   const pgNow = el('em', 'pg-now');
   pg.append(pgBar, pgTxt, pgEta, pgNow);
-  tag.append(name, sc, role, tok, pg);
+  const hd = el('span', 'hd'); // 1行目「名前（担当）」(作業中の札)。待機の札は CSS で名前と担当を2行に戻す
+  hd.append(name, role, sc);
+  tag.append(hd, rest, tok, pg);
   tag.style.zIndex = 50;
   if (seatId !== 'president') { // 名札を押すと詳細(やりとりの履歴・評価)が開く
     tag.classList.add('clickable');
@@ -438,7 +450,7 @@ function buildSeat(seatId, cfg) {
   root.add(tagObj);
 
   avatars.set(seatId, {
-    cfg, root, body, head, arms, laptopBack, bubbleWrap, xWrap, sc, tagObj, name, role, tok, pg, pgBar, pgTxt, pgEta, pgNow,
+    cfg, tintMeshes, root, body, head, arms, laptopBack, bubbleWrap, xWrap, sc, tagObj, name, role, rest, tok, pg, pgBar, pgTxt, pgEta, pgNow,
     phase: Math.random() * Math.PI * 2, stand: 0, lean: 0, kataAt: Math.random() * 4,
     shown: { kind: null, text: null },
   });
@@ -646,7 +658,7 @@ const MR_LANE_X = 3.4; // 会議テーブルと調査部の机のあいだを南
 const MR_DOOR = { x: 3.4, z: 4.1 };
 const MR_FOCUS = { x: MR.table.x, z: MR.table.z };
 const MR_BUCHO = { x: 3.4, z: 4.9 };
-const MR_SLOTS = [{ x: 5.2, z: 4.1 }, { x: 6.8, z: 4.1 }, { x: 6.0, z: 5.2 }]; // 会議室でレビューを受ける担当の立ち位置
+const MR_SLOTS = [{ x: 5.2, z: 4.1 }, { x: 6.8, z: 4.1 }, { x: 6.0, z: 5.2 }, { x: 7.4, z: 5.2 }]; // 会議室でレビューを受ける・役員会議に出る担当の立ち位置(4つ目は役員会議の出席者用)
 const rvSlot = new Map(); // avatar id -> 立ち位置の番号(歩いている・待っている間だけ持つ)
 let rvWanted = new Set(); // いま部長の席の横/会議室へ行くべき avatar id(最大3)
 let roomFresh = false; // 画面を開き直したとき、すでにレビュー中なら部長は最初から会議室にいる
@@ -692,9 +704,15 @@ function buchoRoomChain() {
   const b = avatars.get('bucho');
   return chainOf([{ x: b.cfg.x, z: b.cfg.z }, { x: MR_LANE_X, z: b.cfg.z }, { x: MR_LANE_X, z: 3.4 }, { x: MR_DOOR.x, z: 3.4 }, MR_DOOR, MR_BUCHO], MR_FOCUS);
 }
-const reviewActive = () => !!current.reviewing;
+// 役員会議・株主総会の上演(meeting.js が mimamori:meeting-frame で送る場面)。あるあいだは会議が先で、レビューの集まりは待たせる
+let stageFrame = null;
+const stageLive = () => !!stageFrame;
+const stagePlan = () => (stageFrame ? seatPlan(stageFrame.turns, current.members) : null);
+const stageSpeaker = () => (stageFrame?.phase === 'speak' ? stagePlan()?.byTurn[stageFrame.i] ?? null : null);
+const reviewActive = () => stageLive() || !!current.reviewing;
 // レビュー対象の担当を求める。レビュー中の案件カードの担当と、reviewing.target に合う担当。特定できなければ直近に完了した担当
 function resolveReviewees() {
+  if (stageLive()) return (stagePlan()?.room ?? []).map((s) => aid(s)).filter((id) => avatars.get(id)?.chain);
   const rv = current.reviewing;
   const ids = [];
   const add = (m) => { const id = m && aid(m.seat); if (id && id !== 'bucho' && id !== 'president' && avatars.get(id)?.chain && !ids.includes(id)) ids.push(id); };
@@ -716,8 +734,8 @@ function updateReview(fresh) {
     const a = avatars.get(id);
     if (!rvSlot.has(id)) {
       const used = new Set([...rvSlot].filter(([k]) => avatars.get(k)?.rvKind === 'room').map(([, v]) => v));
-      const free = [0, 1, 2].find((i) => !used.has(i));
-      if (free == null) continue; // 4人目以降は歩かず表示のみ
+      const free = MR_SLOTS.findIndex((_, i) => !used.has(i));
+      if (free < 0) continue; // 5人目以降は歩かず表示のみ
       rvSlot.set(id, free);
       a.rvC = roomChain(id, a, MR_SLOTS[free]);
       a.rvKind = 'room';
@@ -836,22 +854,16 @@ const labelOf = (who) => {
   const ms = current.members.filter((m) => m.nickname === who || seatRole(m) === who || m.name === who);
   if (!ms.length) return nickOf(who);
   const m = ms.find((x) => x.nickname === who) ?? ms.find((x) => x.status !== 'idle') ?? ms[0];
-  const n = seatNick(m), r = seatRole(m);
-  return !r || n === r || n.includes(r) ? n : `${n}(${r})`;
+  return withRole(seatNick(m), seatRole(m)); // 「名前（担当）」。担当が二重に付かない(role-label.js)
 };
 // 席の ID -> 3D の人形の ID。名簿の席(制作部など)はそのまま。開発部・調査部は dept ごとに名簿の並び順で dev-N / research-N に座らせる
-const deptKind = (d) => (/^(dev|開発)/.test(String(d ?? '')) ? 'dev' : /^(research|調査)/.test(String(d ?? '')) ? 'research' : null);
 const slotMap = new Map();
 function mapSeats(members) {
   slotMap.clear();
-  const n = { dev: 0, research: 0 };
-  for (const m of members) {
-    if (avatars.has(m.seat)) continue;
-    const k = deptKind(m.dept);
-    if (k && n[k] < 5 && avatars.has(`${k}-${n[k] + 1}`)) slotMap.set(m.seat, `${k}-${++n[k]}`);
-  }
+  // 作業中の人は必ず席へ。席が足りないときは待機・休みの人を降ろす(seat-plan.js)
+  for (const [seat, id] of planSeats(members, [...avatars.keys()])) slotMap.set(seat, id);
 }
-const aid = (seat) => (avatars.has(seat) ? seat : slotMap.get(seat) ?? seat);
+const aid = (seat) => (slotMap.has(seat) ? slotMap.get(seat) : seat);
 // 席の nickname。無い古い形は、役割名 -> 愛称の対応表(nicknames)に頼る
 function seatNick(m) {
   return m.nickname || current.nicknames?.[m.name] || m.name;
@@ -885,6 +897,7 @@ function showRosterSeats(members) {
   for (const [id, a] of avatars) {
     const on = present.has(id) || id === 'president';
     a.root.visible = on;
+    a.onRoster = on;
     a.tagObj.visible = on;
     a.bubbleWrap.style.display = on ? '' : 'none';
   }
@@ -1009,6 +1022,7 @@ const arrCss = document.createElement('style');
 arrCss.textContent = `
 .arr-hud{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:70;display:flex;flex-direction:column;align-items:center;gap:4px;pointer-events:none;max-width:calc(100% - 16px);}
 .arr-row{position:relative;display:flex;align-items:center;gap:8px;padding:3px 12px;border-radius:999px;background:rgba(255,255,255,.93);border:1px solid rgba(120,100,160,.25);box-shadow:0 2px 8px rgba(80,60,120,.15);font-size:13px;font-weight:bold;color:#4a4360;white-space:nowrap;}
+.more-row{position:absolute;z-index:130;top:8px;left:50%;display:flex;gap:6px;pointer-events:auto;white-space:nowrap;}.more-row[hidden]{display:none;}.more-row button{font:inherit;font-size:12px;font-weight:bold;color:#5b49a8;background:rgba(255,255,255,.95);border:1px solid rgba(120,100,160,.35);border-radius:999px;padding:2px 10px;cursor:pointer;}.more-row button:hover,.more-row button:focus-visible{background:#ece6f8;outline:none;}
 .arr-row.hint{font-weight:normal;font-size:12px;color:#6f6880;}
 .arr-dots{display:flex;gap:3px;}
 .arr-dot{width:9px;height:9px;border-radius:50%;background:#d8d3e2;transition:background .3s;}
@@ -1042,7 +1056,27 @@ arrModeBtn.addEventListener('click', () => {
   try { localStorage.setItem(FX_KEY, fxMode); } catch { /* 保存できなくても動く */ }
   paintArrivalHud();
 });
+const moreRow = el('div', 'more-row');
+moreRow.hidden = true;
 arrHud.append(arrRow, arrBandBox, arrSub);
+stage.append(moreRow); // 吹き出し(z-index 100〜)より手前に出す
+// 札・吹き出しが上限(6枚)を超えて出せない分を「ほか N 件」の小さなボタンにする。押すと詳細パネルに一覧が出る
+let moreKey = '';
+function paintMore(tagSeats, bubbleSeats) {
+  const key = JSON.stringify([tagSeats, bubbleSeats]);
+  if (key === moreKey) return;
+  moreKey = key;
+  moreRow.replaceChildren();
+  moreRow.hidden = lite || (!tagSeats.length && !bubbleSeats.length); // スマホ・遠隔は3Dが無く担当リストに全員出る
+  for (const [label, seats] of [['札', tagSeats], ['吹き出し', bubbleSeats]]) {
+    if (!seats.length) continue;
+    const b = el('button', null, `${label} ほか ${seats.length} 件`);
+    b.type = 'button';
+    b.title = '押すと、出しきれない分の一覧が見られます';
+    b.addEventListener('click', () => window.dispatchEvent(new CustomEvent('mimamori:overflow-click', { detail: { title: `${label} ほか ${seats.length} 件`, seats } })));
+    moreRow.append(b);
+  }
+}
 stage.append(arrHud);
 
 // 席ごとの仕掛け: 机のランプ(働いている間だけ点く)と「作業開始!」の札を付ける
@@ -1101,7 +1135,7 @@ let hudKey = '';
 
 // PC は上の案件ボードの下・左右パネルの間の空き領域の上端中央に置く(layout() と同じ基準)。スマホは3D枠の上端中央
 function placeArrivalHud() {
-  if (mobileMq.matches) { Object.assign(arrHud.style, { top: '6px', left: '50%' }); return; }
+  if (mobileMq.matches) { Object.assign(arrHud.style, { top: '6px', left: '50%' }); Object.assign(moreRow.style, { top: '34px', left: '50%', transform: 'translateX(-50%)' }); return; }
   const bd = $('#board').getBoundingClientRect();
   const hd = $('#hud').getBoundingClientRect();
   const fd = $('#feed').getBoundingClientRect();
@@ -1109,6 +1143,7 @@ function placeArrivalHud() {
   let x1 = fd.left - 6;
   if (x1 - x0 < 360) { x0 = 0; x1 = window.innerWidth; }
   Object.assign(arrHud.style, { top: `${Math.round(bd.bottom + 4)}px`, left: `${Math.round((x0 + x1) / 2)}px` });
+  Object.assign(moreRow.style, { top: `${Math.round(bd.bottom + 4)}px`, left: `${Math.round((x0 + x1) / 2 + 200)}px`, transform: '' }); // 「今働いている人」の帯の右どなり
 }
 window.addEventListener('resize', placeArrivalHud);
 function paintArrivalHud() {
@@ -1245,9 +1280,23 @@ window.mimamori = {
   },
 };
 
+// 部長の色: snapshot の部長の color(#rrggbb)に従う。無い・不正なら従来色。名札・輪・やりとりの色も SEATS.bucho.color を読むので一緒に変わる
+const BUCHO_COLOR_DEFAULT = SEATS.bucho.color;
+function applyBossColor(members) {
+  const c = (members ?? []).find((m) => m.seat === 'bucho')?.color;
+  const next = typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c) ? c : BUCHO_COLOR_DEFAULT;
+  if (next === SEATS.bucho.color) return;
+  SEATS.bucho.color = next;
+  const b = avatars.get('bucho');
+  if (!b) return;
+  for (const m of b.tintMeshes) m.material = mat(next);
+  b.tagObj.element.style.setProperty('--c', next);
+}
+
 function applySnapshot(snap, fresh) {
   if (!snap) return;
   if (fresh) seen.clear();
+  applyBossColor(snap.members);
   mapSeats(snap.members ?? []);
   showRosterSeats(snap.members ?? []);
   applyTheme(PREVIEW_THEME && THEMES[PREVIEW_THEME] ? PREVIEW_THEME : snap.theme);
@@ -1310,8 +1359,8 @@ function renderInstructions(snap) {
     li.dataset.s = IN_BADGE[r.status] ? r.status : 'working';
     const meta = el('div', 'in-meta');
     meta.append(el('span', 'in-badge', IN_BADGE[r.status] ?? '作業中'), el('span', '', `${fmtTime(r.ts)} ${r.source === 'office' ? '画面から' : 'ターミナル'}`.trim()));
-    let text = String(r.text ?? '');
-    if (cur && one?.text && (one.ts === r.ts || list.length === 1)) text = one.text;
+    let text = stripPasteMarks(String(r.text ?? '')); // 貼り付けの印(古いデータにも残りうる)は、タグだけ外す
+    if (cur && one?.text && (one.ts === r.ts || list.length === 1)) text = stripPasteMarks(one.text);
     else text = clipRedacted(text, 100);
     li.append(meta, el('p', 'in-text', text));
     return li;
@@ -1451,9 +1500,19 @@ function renderAvatars() {
   // スマホ幅は吹き出し・ハートが混むので、完了は同時に最大2件(レビュー中の吹き出しがあるぶんは減らす)、ハートは1件だけ
   let doneLeft = mobileMq.matches ? Math.max(0, Math.min(2, 3 - rvWanted.size)) : Infinity;
   let heartLeft = mobileMq.matches ? 1 : Infinity;
+  // 同じ名前・同じ担当の作業中が2席以上: 札は先頭の1枚にまとめる(「ハルトくん（実装担当）×5」。進み具合はいちばん遅い人)
+  const grp = groupWorking(current.members, (m) => shownStatus(m) === 'working', (m) => !!avatars.get(aid(m.seat)));
+  // 絵の上の大きな札は6枚まで(部長は必ず残す。ほかは新しく動き出した順)。出さない札は「ほか N 件」から一覧で見る
+  const tagUnits = current.members.filter((m) => avatars.get(aid(m.seat)) && shownStatus(m) === 'working' && grp.get(m.seat)?.leader !== false);
+  const tagHidden = capByPriority(tagUnits.map((m) => ({ id: m.seat, prio: m.seat === 'bucho' ? 9 : 1, at: -(m.workedMin ?? 0) })), OVERLAY_MAX);
+  const plan = [];
   for (const m of current.members) {
     const a = avatars.get(aid(m.seat));
     if (!a) continue;
+    const g = grp.get(m.seat) ?? null;
+    a.tagMerged = !!g && !g.leader; // まとめられた席の札は出さない(押す先は先頭の札)
+    a.tagCapped = tagHidden.has(m.seat);
+    a.tagObj.visible = a.onRoster !== false && !a.tagMerged && !a.tagCapped;
     const st = shownStatus(m);
     a.status = st;
     const tg = a.tagObj.element.classList;
@@ -1461,22 +1520,27 @@ function renderAvatars() {
     tg.toggle('is-idle', st === 'idle');
     tg.toggle('rv-dim', st === 'idle' && reviewActive() && m.seat !== 'bucho' && !rvWanted.has(aid(m.seat))); // レビュー中は、待機の名札を薄くして会議室の名札を読みやすくする
     if (a.pg) { // 推測で%は作らない。一覧が無い作業は「進行中」だけ(バーなし)
-      const pm = progressModel(m.progress, { own: isOwnView(document.cookie), working: st === 'working' });
+      const pSrc = g?.leader ? g.slow : m; // まとめた札の進み具合は、いちばん遅い人のもの
+      const pm = progressModel(pSrc.progress, { own: isOwnView(document.cookie), working: st === 'working', state: pSrc.progressState, workedMin: pSrc.workedMin, estimate: pSrc.etaEstimate, doing: pSrc.doing });
       a.pg.hidden = pm.kind === 'none';
       if (pm.kind !== 'none') {
         a.pgBar.hidden = pm.kind !== 'pct';
         if (pm.kind === 'pct') a.pgBar.style.setProperty('--pct', `${pm.pct}%`);
-        a.pgTxt.textContent = pm.label;
-        a.pgEta.textContent = pm.eta;
-        a.pgEta.hidden = !pm.eta;
+        a.pgTxt.textContent = breakEta(pm.tagLine);
+        a.pgEta.textContent = pm.agentsNote;
+        a.pgEta.hidden = !pm.agentsNote;
         a.pgNow.textContent = pm.current ? `いま: ${clip(pm.current, 12)}` : '';
         a.pgNow.hidden = !pm.current;
       }
     }
     const nick = seatNick(m);
     const role = seatRole(m);
-    a.name.textContent = countOf(m) > 1 ? `${nick} ×${countOf(m)}` : nick;
-    a.role.textContent = role; // 担当(役職名)は必ず出す
+    const head = tagHead(g?.leader ? { ...m, count: g.total } : m, nick);
+    const mergedTail = g?.leader && head.role ? head.times : ''; // 「名前（担当）×5」
+    a.name.textContent = mergedTail ? head.nameOnly : head.name;
+    a.role.textContent = st === 'working' ? `${head.role}${mergedTail}` : role; // 担当(役職名)は必ず出す。作業中の札は1行目に「名前（担当）」、待機の札は名前の下の行に担当だけ
+    a.tagObj.element.title = st === 'working' ? (g?.leader ? `${head.title}。押すと1人ずつの作業が見られます` : head.title) : ''; // 省略した担当の全文
+    a.rest.textContent = tagRestText(m, st);
     const score = m.seat === 'bucho' ? bossCard(current.evals) : staffScore(current.evals, m.seat);
     if (score) { // 評価があるときだけ小さな点数を出す。低いときは色だけでなく印(⚠)も付ける
       a.sc.hidden = false;
@@ -1492,6 +1556,8 @@ function renderAvatars() {
     else if (m.seat === 'bucho' && reporting && reporting.phase === 'listen') { kind = 'report'; text = 'ご報告します'; }
     else if (m.seat === 'bucho' && hearing && hearing.phase !== 'back') { kind = 'quiet'; text = '承ります'; }
     else if (m.seat === 'bucho' && instructing()) { kind = 'quiet'; text = '指示を出します'; }
+    else if (stageLive() && stageSpeaker() === m.seat) { kind = 'meet'; text = clip(stageFrame.turn.text, 44); } // 役員会議・株主総会: 話している1人だけ吹き出し(4秒ずつ。全文は画面の上演カード)
+    else if (stageLive() && (m.seat === 'bucho' || rvWanted.has(aid(m.seat)))) { /* 会議中は話していない出席者の吹き出しを出さない */ }
     else if (m.seat === 'bucho' && current.reviewing) { kind = 'review'; text = reviewText(current.reviewing); } // 解除されるまで残す(8秒で消える待機の吹き出しとは別枠)
     else if (m.seat !== 'bucho' && a.rvOn && rvWanted.has(aid(m.seat)) && a.s >= a.len - 0.01) { kind = 'show'; text = a.rvKind === 'seat' ? 'はい' : '見てください'; }
     else if (st === 'working' && isReviewer(m)) { kind = 'review'; text = reviewText(current.reviewing); }
@@ -1507,24 +1573,37 @@ function renderAvatars() {
       if (Date.now() - a.quiet.since < QUIET_MS) { kind = 'quiet'; text = m.bubble; }
     }
     if (!quietBranch) a.quiet = null; // 待機中の吹き出しの時計は、その吹き出しが続いている間だけ持つ
+    plan.push({ m, a, kind, text, heart });
+  }
+  // 同じ内容の吹き出し(レビュー中・確認待ち)が何人もいるときは、先頭の1枚にまとめて「×5」と出す
+  mergeSameBubbles(plan.map((p) => ({ seat: p.m.seat, kind: p.kind, text: p.text, p })), ['review', 'waiting']).forEach((x) => { x.p.kind = x.kind; x.p.text = x.text; });
+  // 吹き出しも6枚まで。優先は 部長 > 確認待ち > レビュー中 > 動いている、同じなら新しく出たもの。会議・会議室の「見てください」は数えない
+  const bNow = Date.now();
+  const cand = plan.filter((p) => p.kind && p.kind !== 'meet' && p.kind !== 'show');
+  for (const p of cand) { const k = `${p.kind}|${p.text}`; if (p.a.bSeen?.key !== k) p.a.bSeen = { key: k, at: bNow }; }
+  const bHidden = capByPriority(cand.map((p) => ({ id: p.m.seat, prio: p.m.seat === 'bucho' ? 9 : p.kind === 'waiting' ? 3 : p.kind === 'review' ? 2 : 1, at: p.a.bSeen.at })), OVERLAY_MAX);
+  for (const p of plan) if (bHidden.has(p.m.seat)) { p.kind = null; p.text = ''; }
+  paintMore(tagUnits.filter((m) => tagHidden.has(m.seat)).map((m) => m.seat), plan.filter((p) => bHidden.has(p.m.seat)).map((p) => p.m.seat));
+  for (const { m, a, kind, text, heart } of plan) {
     if (a.shown.kind === kind && a.shown.text === text && a.shown.rv === !!a.rvOn && a.shown.hr === heart) continue;
     a.shown = { kind, text, rv: !!a.rvOn, hr: heart };
     a.bubbleWrap.replaceChildren();
     if (!kind) continue;
     const b = el('div', `bubble ${kind}`);
     if (a.cfg.bdx) { b.style.translate = `${a.cfg.bdx}px 0`; b.style.setProperty('--tail', `${-a.cfg.bdx}px`); }
-    if (kind === 'review' && m.seat === 'bucho' && a.rvOn) b.style.translate = '0 -44px'; // 会議室では、担当の「見てください」と重ならないよう上へ上げる
-    if (kind === 'show') { // 部長の「レビュー中」の吹き出しと重ならないよう、立ち位置ごとに横へずらす
+    if ((kind === 'review' || kind === 'meet') && m.seat === 'bucho' && a.rvOn) b.style.translate = '0 -44px'; // 会議室では、担当の「見てください」と重ならないよう上へ上げる
+    if (kind === 'show' || (kind === 'meet' && m.seat !== 'bucho')) { // 部長の「レビュー中」の吹き出しと重ならないよう、立ち位置ごとに横へずらす
       const sl = rvSlot.get(aid(m.seat));
       const room = a.rvKind === 'room';
-      const dx = (room ? [-30, 30, 0] : mobileMq.matches ? [-70, 70, 0] : [-100, 100, 0])[sl] ?? 0;
-      b.style.translate = `${dx}px ${sl === 2 ? (room ? 8 : mobileMq.matches ? -46 : -26) : 0}px`;
+      const dx = (room ? [-30, 30, 0, 30] : mobileMq.matches ? [-70, 70, 0] : [-100, 100, 0])[sl] ?? 0;
+      b.style.translate = `${dx}px ${sl >= 2 ? (room ? 8 : mobileMq.matches ? -46 : -26) : 0}px`;
       b.style.setProperty('--tail', `${-dx}px`);
     }
     b.style.setProperty('--c', colorOfSeat(m.seat));
     if (kind === 'done' && heart) a.bubbleWrap.append(heartSvg());
     if (kind === 'waiting') b.append(el('span', 'q', '?'));
     if (kind === 'review') b.append(el('span', 'rv-h', '🔍レビュー中'));
+    if (kind === 'meet') b.append(el('span', 'rv-h', stageFrame.turn.role));
     const t = el('span', 't', text);
     if (kind === 'waiting') t.style.display = 'inline';
     b.append(t);
@@ -1560,7 +1639,8 @@ function renderPresident() {
   const ask = asking();
   const hear = !ask && hearing != null && hearing.phase === 'listen'; // 部長が目の前に来て、指示を話している間
   const rep = !ask && reporting != null && reporting.phase === 'listen'; // 部長が報告している間(うなずく)
-  const key = ask ? 'ask' : rep ? `rep:${reporting.text}` : hear ? `hear:${hearing.text}` : '';
+  const mt = !ask && stageFrame?.phase === 'speak' && stageFrame.turn?.who === 'president' ? stageFrame.turn.text : ''; // 株主総会: 社長(株主)の結論
+  const key = ask ? 'ask' : mt ? `meet:${mt}` : rep ? `rep:${reporting.text}` : hear ? `hear:${hearing.text}` : '';
   a.asking = ask || hear || rep; // 顔を上げる
   a.nodding = rep;
   if (a.bubbleKey === key) return;
@@ -1570,6 +1650,7 @@ function renderPresident() {
   const b = el('div', ask ? 'bubble waiting mark' : 'bubble quiet say');
   b.style.setProperty('--c', colorOfSeat('president'));
   if (ask) b.append(el('span', 'q', '?'));
+  else if (mt) b.append(el('span', 't', mt));
   else if (rep) { b.classList.add('report-sum'); b.append(el('span', 't', reporting.text)); }
   else b.append(el('span', 't', `『${hearing.text}』`));
   a.bubbleWrap.append(b);
@@ -1790,6 +1871,27 @@ function cardProgress(c) {
   if (m) return m.progress;
   return Number.isFinite(c.pct) ? { pct: c.pct } : null;
 }
+function roleTitleOf(owner, nick) {
+  const m = current.members.find((x) => x.nickname === owner || seatRole(x) === owner || x.name === owner);
+  const r = m ? String(m.roleFull ?? seatRole(m) ?? '').trim() : '';
+  return r && r !== nick ? r : nick;
+}
+function cardDoing(c) {
+  const m = current.members.find((x) => (x.nickname === c.owner || seatRole(x) === c.owner || x.name === c.owner) && x.status === 'working' && x.doing);
+  return m?.doing ?? '';
+}
+function cardWorked(c) {
+  const m = current.members.find((x) => (x.nickname === c.owner || seatRole(x) === c.owner || x.name === c.owner) && x.status === 'working' && x.progressState);
+  return m?.workedMin ?? null;
+}
+function cardEstimate(c) {
+  const m = current.members.find((x) => (x.nickname === c.owner || seatRole(x) === c.owner || x.name === c.owner) && x.status === 'working' && x.progressState);
+  return m?.etaEstimate ?? null;
+}
+function cardState(c) {
+  const m = current.members.find((x) => (x.nickname === c.owner || seatRole(x) === c.owner || x.name === c.owner) && x.status === 'working' && x.progressState);
+  return m?.progressState ?? null;
+}
 function ownerCount(role) {
   const ms = current.members.filter((m) => (m.nickname === role || seatRole(m) === role || m.name === role) && m.status !== 'idle');
   return ms.reduce((mx, m) => Math.max(mx, countOf(m)), 1);
@@ -1812,7 +1914,7 @@ function renderBoard() {
   const idleNames = new Map(); // 席ごとの nickname(同じ名前は無いので ×N にはならない)
   for (const m of current.members) {
     if (shownStatus(m) !== 'idle') continue;
-    idleNames.set(seatNick(m), { n: 1, c: colorOfSeat(m.seat) });
+    idleNames.set(seatNick(m), { n: 1, c: colorOfSeat(m.seat), role: m.roleFull ?? seatRole(m) });
   }
   for (const col of document.querySelectorAll('#board .col')) {
     const key = col.dataset.col;
@@ -1828,8 +1930,9 @@ function renderBoard() {
       });
       col.querySelector('.count').textContent = queue.length;
     } else if (key === 'idle') {
-      for (const [name, { n, c }] of idleNames) {
+      for (const [name, { n, c, role }] of idleNames) {
         const li = el('li', 'chip', n > 1 ? `${name} ×${n}` : name);
+        if (role && role !== name) li.title = role; // 名前に乗せると役職名
         li.style.setProperty('--c', c);
         items.push(li);
       }
@@ -1842,18 +1945,19 @@ function renderBoard() {
         li.style.setProperty('--c', colorOfName(c.owner));
         // 作業内容(件名・説明)は出さず、担当の名前だけ(同じ席が×2なら「ノリさん ×2」)
         li.classList.add('nm');
-        const cl = labelOf(c.owner);
-        li.title = cl;
-        li.append(el('span', 't', `${cl}${ownerCount(c.owner) > 1 ? ` ×${ownerCount(c.owner)}` : ''}`));
-        if (key === 'working') { // 作業の欄: %(完了数)と目安。一覧が無い作業は「進行中」
-          const pm = progressModel(cardProgress(c), { own: isOwnView(document.cookie) });
+        const cl = boardNameText(nickForRole(c.owner), ownerCount(c.owner)); // 上の欄は名前だけ(役職名は右下の通知側)
+        li.title = roleTitleOf(c.owner, cl); // 名前に乗せると役職名(ふだんは名前だけ)
+        li.append(el('span', 't', cl));
+        if (key === 'working') { // 作業の欄: 名前の横に %(または「進行中」)だけ
+          const pm = progressModel(cardProgress(c), { own: isOwnView(document.cookie), state: cardState(c), workedMin: cardWorked(c), estimate: cardEstimate(c), doing: cardDoing(c) });
+          const txt = breakEta(boardShort(boardProgressText(pm)));
           if (pm.kind === 'pct') {
             const bar = el('i', 'card-pg');
             bar.style.setProperty('--pct', `${pm.pct}%`);
-            li.append(bar, el('b', 'card-pct', pm.label));
-          } else li.append(el('b', 'card-pct busy', pm.label));
-          if (pm.eta) li.append(el('span', 'card-eta', pm.eta));
-          li.dataset.id += `:${pm.label}:${pm.eta}`;
+            li.append(el('b', 'card-pct', txt), bar);
+          } else li.append(el('b', 'card-pct busy', txt));
+          if (pm.current) li.append(el('span', 'card-doing', clip(pm.current, 24))); // 自分用だけ。撮影・スマホ・標準は文を出さない
+          li.dataset.id += `:${txt}`;
         }
         if (key === 'reviewing') {
           // 確認している人・いま見ているファイル(契約は snapshot.reviewing。1件だけなので、先頭のカードに付ける)
@@ -1896,7 +2000,7 @@ const fmtTime = (ts) => {
 
 function renderFeed(fresh) {
   const rows = current.log.slice(-FEED_MAX).reverse();
-  const key = rows.length ? `${rows[0].ts}|${rows[0].who}|${rows[0].text}|${current.log.length}` : '';
+  const key = rows.length ? `${rows[0].ts}|${rows[0].who}|${rows[0].text}|${rows[0].n ?? 1}|${current.log.length}` : '';
   if (key === lastFeedKey) return;
   const oldTop = lastFeedKey;
   lastFeedKey = key;
@@ -1913,7 +2017,7 @@ function renderFeed(fresh) {
     const who = el('span', 'who');
     who.title = lb;
     who.append(el('span', 'nm', lb)); // 名前だけ縮める(::before の点と時刻・本文は崩さない)
-    li.append(el('span', 'time', fmtTime(r.ts)), who, el('span', 'text', r.text));
+    li.append(el('span', 'time', fmtTime(r.ts)), who, el('span', 'text', r.n > 1 ? `${r.text} ×${r.n}` : r.text));
     return li;
   }));
   if (!rows.length) list.replaceChildren(el('li', 'empty', 'まだ通知はありません。作業が始まると、ここに新しい順で出ます'));
@@ -2037,7 +2141,6 @@ function renderQuota() {
 }
 setInterval(() => { if (current.quota || barQuota) renderQuota(); }, 1000);
 
-const fmtK = (n) => (n >= 100000 ? `${Math.round(n / 1000)}k` : `${(n / 1000).toFixed(1)}k`);
 
 function renderUsage() {
   const u = usage;
@@ -2148,6 +2251,14 @@ function reportSummary(snap, ev) {
   const done = (snap?.board ?? []).filter((c) => c.column === 'done' || c.status === 'done').length;
   return `${t || '作業が終わりました'}${done ? `(完了 ${done} 件)` : ''}`;
 }
+// 役員会議・株主総会の場面が変わったら、会議室への集まりと吹き出しを作り直す
+window.addEventListener('mimamori:meeting-frame', (e) => {
+  stageFrame = e.detail && typeof e.detail === 'object' ? e.detail : null;
+  updateReview(false);
+  renderAvatars();
+  renderPresident();
+  renderBoard();
+});
 let wasInstructing = false;
 setInterval(() => {
   renderCounters();
@@ -2269,6 +2380,69 @@ function checkTagOverhead(nowMs) {
     a.tagBlock = hit;
   }
 }
+// 名札どうしが重ならないよう、0.3秒に1回、画面に投影された四角で並べ直す(重なる札を上下左右へずらし、元の席と細い線でつなぐ)。
+// 札の元の位置は「いまの四角 − いまのずらし量」で出すので、ずらしても元の位置は動かない。作業中の札を先に置き、ほかの札がよける。
+let tagLinks = null;
+let tagLayAt = -1e9;
+function layoutTags(nowMs) {
+  if (nowMs - tagLayAt < 300) return;
+  tagLayAt = nowMs;
+  const sr = stage.getBoundingClientRect();
+  if (!sr.width) return;
+  { // 作業中が多い(11人〜)ときは、札の「いま: …」の行を省いて低くする(札の幅は縮めない)。人数で決めるので、位置の結果でゆれない
+    let working = 0;
+    for (const [, a] of avatars) { const e = a.tagObj.element; if (e.offsetWidth && e.style.display !== 'none' && e.classList.contains('is-working')) working++; }
+    stage.classList.toggle('tags-dense', working >= 11);
+    // 札1枚あたりの画面の広さが足りない(1280×720 で十数人など)ときは、札を2行(名前+状態1行)に低くして並べる余地を作る。人数と画面の大きさだけで決める(位置の結果でゆれない)
+    stage.classList.toggle('tags-tight', working >= 11 && (sr.width * sr.height) / working < 60000);
+  }
+  const items = [];
+  for (const [id, a] of avatars) {
+    const e = a.tagObj.element;
+    if (!e.offsetWidth || e.style.display === 'none') { if (e.style.translate) e.style.translate = ''; a.tagD = null; continue; }
+    const r = e.getBoundingClientRect();
+    const d = a.tagD ?? { dx: 0, dy: 0 };
+    items.push({ id, a, e, x: r.left - sr.left - d.dx, y: r.top - sr.top - d.dy, w: r.width, h: r.height, prio: a.tagObj.element.classList.contains('is-working') ? 2 : 0 });
+  }
+  for (const wid of ['building-bar', 'board', 'leftcol', 'feed', 'inbox', 'decision', 'waitbar', 'approval', 'm-zoom', 'shoot-mark']) { // 動かさない欄(札が隠れる所)。札はそこを避ける
+    const w = document.getElementById(wid);
+    const r = w?.getBoundingClientRect();
+    if (r && r.width && r.height) items.push({ id: `#${wid}`, x: r.left - sr.left, y: r.top - sr.top, w: r.width, h: r.height, fixed: true });
+  }
+  { // 「今働いている人 N/M人」の表示も動かさない障害物にする(1280幅で札が隠れた)
+    const r = arrHud.getBoundingClientRect();
+    if (r.width && r.height) items.push({ id: '#arr-row', x: r.left - sr.left, y: r.top - sr.top, w: r.width, h: r.height, fixed: true });
+  }
+  for (const [id, o] of avatars) { // 頭の上の吹き出しも動かさない障害物にする(札が吹き出しに隠れない)
+    const b = o.bubbleWrap.firstElementChild;
+    if (!b || o.bubbleWrap.style.display === 'none') continue;
+    const r = b.getBoundingClientRect();
+    if (r.width && r.height) items.push({ id: `bubble:${id}`, x: r.left - sr.left, y: r.top - sr.top, w: r.width, h: r.height, fixed: true });
+  }
+  const prevD = new Map(items.filter((it) => !it.fixed).map((it) => [it.id, it.a.tagD]));
+  const m = resolveTagLayout(items, { bounds: { x: 0, y: 0, w: sr.width, h: sr.height }, gap: 3, prev: prevD });
+  if (!tagLinks) {
+    tagLinks = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    tagLinks.setAttribute('class', 'tag-links');
+    stage.appendChild(tagLinks);
+  }
+  const lines = [];
+  for (const it of items) {
+    if (it.fixed) continue;
+    const v = m.get(it.id) ?? { dx: 0, dy: 0 };
+    const moved = Math.abs(v.dx) > 0.5 || Math.abs(v.dy) > 0.5;
+    it.a.tagD = moved ? { dx: v.dx, dy: v.dy } : null;
+    it.e.style.translate = moved ? `${v.dx}px ${v.dy}px` : '';
+    if (moved) {
+      const ln = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      ln.setAttribute('x1', it.x + it.w / 2); ln.setAttribute('y1', it.y + it.h / 2);
+      ln.setAttribute('x2', it.x + v.dx + it.w / 2); ln.setAttribute('y2', it.y + v.dy + it.h / 2);
+      ln.style.stroke = it.a.cfg.color;
+      lines.push(ln);
+    }
+  }
+  tagLinks.replaceChildren(...lines);
+}
 let lastNow = 0;
 const TAG_UP_Y = 2.3; // 頭のてっぺん(約2.24)の少し上。立ち上がりぶん(a.stand)は別に足す
 let rafId = 0;
@@ -2345,7 +2519,7 @@ function animate(now = 0) {
     const st = a.status ?? 'idle';
     // 作業中の名札は本人の頭の上に出す(机の前の床だと、前の席の人が作業しているように見えるため)。
     // 頭の上に吹き出しが出る人(部長・レビュー役など)と、歩いている間は、今までどおり床に置く
-    a.tagWant = st === 'working' && id !== 'bucho' && id !== 'president' && !away && !a.shown.kind;
+    a.tagWant = st === 'working' && id !== 'bucho' && id !== 'president' && !away && !a.shown.kind && !a.tagMerged && !a.tagCapped;
     const up = a.tagWant && !a.tagBlock; // 他人の吹き出し・上の帯と重なる人(a.tagBlock)も床に置く
     if (up !== !!a.tagUp) {
       a.tagUp = up;
@@ -2452,6 +2626,7 @@ function animate(now = 0) {
   labels.render(scene, camera);
   clampTags();
   checkTagOverhead(now);
+  layoutTags(now);
   rafId = requestAnimationFrame(animate);
 }
 const kick = () => { if (!rafId && !S.disposed && !lite && !document.hidden) rafId = requestAnimationFrame(animate); };

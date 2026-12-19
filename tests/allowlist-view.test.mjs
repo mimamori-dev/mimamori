@@ -54,6 +54,8 @@ if (osUser.length >= 3) SECRETS.push(osUser);
 const ENUMS = {
   kind: /^(prompt|delegate|todo|subagent_start|tool|subagent_done|ask|waiting|stop|say|answer|quota|session_start|inbox|answer-read|decision|estimate|deliverable|project|other|done|permission|question|idle|approve|video|pdf|pptx|xlsx|html|doc|image|dir|file)$/,
   status: /^(idle|working|waiting|done|queued|assigning|pending|answered|confirming|resolved|new|read|opened|approving|rejecting|approved|rejected|dismissed)$/,
+  progressState: /^(preparing|none)$/,
+  basis: /^(history|default)$/,
   column: /^(working|waiting|reviewing|done)$/,
   toolKind: /^(read|write|run|search|other)$/,
   theme: /^(default|wood|night|sea|washitsu|forest|sunset)$/, // 画面の雰囲気(決まった一覧。名簿の自由な文字列は通さない)

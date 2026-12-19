@@ -75,7 +75,7 @@ test('あと何分: 始めたて・done=0・完了済み・古い完了・極端
 test('state 経由: 完了が進むと etaMin が数値で出て、完了数が増えたときだけ最後の完了時刻が更新される', () => {
   const s = fresh();
   applyEvent(s, write(['pending', 'pending', 'pending', 'pending'].map(item), T0));
-  assert.equal(mem(s, 'bucho', T0 + 5 * MIN).progress.etaMin, null); // done=0
+  assert.equal(mem(s, 'bucho', T0 + 5 * MIN).progress.etaMin, 10); // done=0 は履歴の見積もり(履歴なし=既定15分 - 経過5分)
   applyEvent(s, write(['completed', 'in_progress', 'pending', 'pending'].map(item), T0 + 5 * MIN));
   assert.equal(mem(s, 'bucho', T0 + 5 * MIN).progress.etaMin, 15); // 5分で1件 → 残り3件
   applyEvent(s, write(['completed', 'in_progress', 'pending', 'pending'].map(item), T0 + 20 * MIN)); // 同じ完了数

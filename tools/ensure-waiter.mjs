@@ -2,6 +2,7 @@
 // 127.0.0.1 の GET /instruction/status だけを見る(読み取り専用)。繋がらない・遅い・想定外の応答のときは何も出さず終了コード 0
 // (AIオフィスを使っていない作業を止めない)。外部へは通信しない。
 import http from 'node:http';
+import { toolFloor, withQuery } from '../lib/tool-floor.mjs';
 
 const port = Number(process.env.OFFICE_PORT ?? 4317);
 const TIMEOUT_MS = 1000;
@@ -21,9 +22,9 @@ function readStdin() {
 }
 
 // listening の true/false、分からなければ null
-function fetchListening() {
+function fetchListening(query) {
   return new Promise((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port, path: '/instruction/status', timeout: TIMEOUT_MS }, (res) => {
+    const req = http.get({ host: '127.0.0.1', port, path: withQuery('/instruction/status', query), timeout: TIMEOUT_MS }, (res) => {
       if (res.statusCode !== 200) { res.resume(); resolve(null); return; }
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
@@ -40,8 +41,11 @@ function fetchListening() {
 try {
   if (Number.isInteger(port) && port >= 1 && port <= 65535) {
     let active = false;
-    try { active = JSON.parse(await readStdin()).stop_hook_active === true; } catch { /* 読めなければ false */ }
-    if (!active && (await fetchListening()) === false) process.stdout.write(`${JSON.stringify(BLOCK)}\n`);
+    let hookCwd;
+    try { const j = JSON.parse(await readStdin()); active = j.stop_hook_active === true; hookCwd = typeof j.cwd === 'string' ? j.cwd : undefined; } catch { /* 読めなければ false */ }
+    // 見るのは、この会話の階(起動場所、無ければ cwd)の待ち受けだけ。階を決められないとき・別の階の待ち受けは見ない(止める・促すのを間違えない)
+    const tf = toolFloor({ argv: process.argv.slice(2), cwd: hookCwd ?? process.cwd() });
+    if (!tf.error && !active && (await fetchListening(tf.query)) === false) process.stdout.write(`${JSON.stringify(BLOCK)}\n`);
   }
 } catch { /* 何があっても作業を止めない */ }
 process.exit(0);

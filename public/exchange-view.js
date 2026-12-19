@@ -75,7 +75,7 @@ export function staffScore(ev, seat) {
     return {
       total, diff, low: s.low === true || total < LOW_LINE, prevTotal: num(s.previous?.total), count: num(s.count),
       items: Object.entries(s.latest.scores ?? {}).map(([label, score]) => ({ label, score: num(score), diff: num(s.diff?.scores?.[label]), low: num(score) !== null && score < LOW_LINE })),
-      time: ms(s.latest.time), good: s.latest.good ?? '', improve: s.latest.improve ?? '', task: s.latest.task ?? '', own: true,
+      bonus: adjustModel(s.latest.bonus), penalty: adjustModel(s.latest.penalty), time: ms(s.latest.time), good: s.latest.good ?? '', improve: s.latest.improve ?? '', task: s.latest.task ?? '', own: true,
     };
   }
   const total = num(s.total);
@@ -84,8 +84,18 @@ export function staffScore(ev, seat) {
   return {
     total, diff, low: s.low === true || total < LOW_LINE, prevTotal: diff === null ? null : Math.round((total - diff) * 10) / 10, count: null,
     items: (Array.isArray(s.items) ? s.items : []).map((it) => ({ label: String(it?.label ?? ''), score: num(it?.score), diff: num(it?.diff), low: num(it?.score) !== null && it.score < LOW_LINE })),
-    time: num(s.t), own: false,
+    bonus: adjustModel(s.bonus), penalty: adjustModel(s.penalty), time: num(s.t), own: false,
   };
+}
+
+/** 加点・減点の表示用の形 { count, pts, items }。自分用は理由つきの items(why)、公開側は件数と点の合計だけ(items は空) */
+export function adjustModel(v) {
+  if (Array.isArray(v)) {
+    const items = v.filter((x) => x && num(x.pts) !== null).slice(0, 20).map((x) => ({ pts: num(x.pts), why: typeof x.why === 'string' ? x.why : '' }));
+    return { count: items.length, pts: Math.round(items.reduce((a, x) => a + x.pts, 0) * 100) / 100, items };
+  }
+  if (v && typeof v === 'object' && num(v.count) !== null) return { count: num(v.count), pts: num(v.pts) ?? 0, items: [] };
+  return { count: 0, pts: 0, items: [] };
 }
 
 /** 部長の通信簿。評価が無い(null)なら null = 欄を出さない */
@@ -96,7 +106,7 @@ export function bossCard(ev) {
     const total = num(b.total ?? b.latest.total);
     if (total === null) return null;
     return {
-      total, totalDiff: num(b.totalDiff), low: b.totalLow === true || total < LOW_LINE, own: true,
+      total, totalDiff: num(b.totalDiff), low: b.totalLow === true || total < LOW_LINE, own: true, bonus: adjustModel(b.latest.bonus), penalty: adjustModel(b.latest.penalty),
       items: (b.items ?? []).map((it) => ({ label: String(it.name ?? ''), score: num(it.score), previous: num(it.previous), diff: num(it.diff), low: it.low === true || (num(it.score) !== null && it.score < LOW_LINE) })),
       history: (b.history ?? []).map((h) => ({ t: ms(h.time), total: num(h.total), task: h.task ?? '', good: h.good ?? '', improve: h.improve ?? '' })).filter((h) => h.total !== null),
     };
@@ -106,7 +116,7 @@ export function bossCard(ev) {
   const total = num(b.total);
   if (total === null) return null;
   return {
-    total, totalDiff: num(b.totalDiff), low: b.totalLow === true || total < LOW_LINE, own: false,
+    total, totalDiff: num(b.totalDiff), low: b.totalLow === true || total < LOW_LINE, own: false, bonus: adjustModel(b.bonus), penalty: adjustModel(b.penalty),
     items: (b.items ?? []).map((it) => ({ label: String(it?.label ?? ''), score: num(it?.score), previous: num(it?.previous), diff: num(it?.diff), low: it?.low === true || (num(it?.score) !== null && it.score < LOW_LINE) })),
     history: (b.history ?? []).map((h) => ({ t: num(h?.t), total: num(h?.total), task: '', good: '', improve: '' })).filter((h) => h.total !== null),
   };

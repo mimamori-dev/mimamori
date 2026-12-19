@@ -39,13 +39,16 @@ function paint() {
   renderBuilding($('#building-view'), latest, { onEnter: enterFloor, own });
 }
 // スマホのフロア内では、上の固定の帯に「いま見ているフロア」を出す(別のフロアの確認と取り違えないため)。許可リストの項目(階とフロア名)だけ
+const shownFloor = { key: null, no: 0 };
 function paintFloorName() {
   const n = $('#bb-floor');
   if (!n) return;
   const r = parseRoute(location.hash);
   const i = r.view === 'floor' && latest ? latest.floors.findIndex((f) => f.key === r.key) : -1;
-  if (i < 0) { n.hidden = true; n.textContent = ''; return; }
-  n.textContent = `${i + 1}F ${latest.floors[i].name}`;
+  if (i < 0) { n.hidden = true; n.textContent = ''; if (r.view !== 'floor') shownFloor.key = null; return; }
+  // ビルの並びは状態順(確認待ち・作業中が上)で入れ替わる。見ている間に「4F」が「1F」に変わって別のフロアへ移ったように見えないよう、入ったときの階を保つ
+  if (shownFloor.key !== r.key) { shownFloor.key = r.key; shownFloor.no = i + 1; }
+  n.textContent = `${shownFloor.no}F ${latest.floors[i].name}`;
   n.hidden = false;
 }
 // フロアが1つだけ、または今動いているフロアが1つだけなら、最初に開いたときはビルを飛ばしてそのフロアの中を開く(毎回1クリック遠回りにならないように)。

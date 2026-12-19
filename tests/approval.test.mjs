@@ -135,16 +135,16 @@ test('承認の有効期限が切れると拒否される', async () => {
 test('createApprovals: 有効期限10分(時計を進めて確認)', () => {
   let t = 1000;
   const a = createApprovals({ now: () => t });
-  const id = a.create({ command: 'npm install x' }).id;
+  const id = a.create({ command: 'npm install x', floorId: 'f1' }).id;
   a.act(id, 'proceed'); a.act(id, 'grant');
   t += 5000; a.tick();
-  assert.equal(a.list()[0].step, 'approved');
+  assert.equal(a.list('f1')[0].step, 'approved');
   t += 10 * 60 * 1000 - 1;
-  assert.equal(a.check('npm install x').result, 'allow');
-  const c = a.create({ command: 'npm install y' }).id;
+  assert.equal(a.check('npm install x', 'f1').result, 'allow');
+  const c = a.create({ command: 'npm install y', floorId: 'f1' }).id;
   a.act(c, 'proceed'); a.act(c, 'grant');
   t += 5000; a.tick(); t += 10 * 60 * 1000;
-  assert.equal(a.check('npm install y').result, 'deny');
+  assert.equal(a.check('npm install y', 'f1').result, 'deny');
 });
 
 test('最重は確認語が必要: 不一致・未入力は400で承認されず、一致で進む', async () => {
@@ -276,13 +276,13 @@ test('gate hook: 未承認は deny、承認済みは無出力で1回通る、サ
 test('拒否・期限切れの表示が終わる時刻にも tick が変化を知らせる(30秒)', () => {
   let t = 0;
   const a = createApprovals({ now: () => t });
-  const id = a.create({ command: 'npm install x' }).id;
+  const id = a.create({ command: 'npm install x', floorId: 'f1' }).id;
   a.act(id, 'deny');
-  assert.equal(a.list().length, 1);
+  assert.equal(a.list('f1').length, 1);
   a.take();
   t += 29_000; assert.equal(a.tick(), false);
   t += 1_500; assert.equal(a.tick(), true);
-  assert.equal(a.list().length, 0);
+  assert.equal(a.list('f1').length, 0);
   assert.equal(a.tick(), false);
 });
 
@@ -391,4 +391,48 @@ test('誤判定しない: 実際のプロジェクトのコマンド(パス・On
 
 test('重いものは従来どおり重い(判定表)', () => {
   for (const [c, level] of HEAVY) assert.deepEqual([c, classify(c).level], [c, level]);
+});
+
+test('承認カードは階ごと: 別の階の一覧・件数に出ず、操作も別の階からは届かない', () => {
+  let t = 0;
+  const a = createApprovals({ now: () => t, graceMs: 0 });
+  const id = a.create({ command: 'git push origin main', floorId: 'A', sid: 'abcd1234abcd1234', launch: '/架空/A' }).id;
+  assert.equal(a.list('A').length, 1); assert.equal(a.list('B').length, 0);
+  assert.equal(a.pendingCount('A'), 1); assert.equal(a.pendingCount('B'), 0); assert.equal(a.pendingCount(), 1);
+  assert.equal(a.act(id, 'proceed', { floorId: 'B' }).error, 'notfound', '別の階の画面からは触れない');
+  assert.equal(a.act(id, 'proceed', { floorId: 'A' }).ok, true);
+  a.act(id, 'grant', { floorId: 'A', word: 'main' }); t += 1; a.tick();
+  // 同じコマンドの照会: B では承認済みにならず、A では1回だけ通る
+  assert.equal(a.check('git push origin main', 'B').result, 'deny');
+  assert.equal(a.check('git push origin main', 'A').result, 'allow');
+  assert.equal(a.check('git push origin main', 'A').result, 'deny');
+  assert.equal(a.create({ command: 'git push origin main' }).error, 'nofloor', '階の無いカードは作らない');
+});
+test('同じコマンドの承認待ちは階ごとに別のカード(別の階の重複とみなさない)', () => {
+  const a = createApprovals({});
+  const x = a.create({ command: 'npm install x', floorId: 'A' }); const y = a.create({ command: 'npm install x', floorId: 'B' });
+  assert.notEqual(x.id, y.id); assert.equal(a.create({ command: 'npm install x', floorId: 'A' }).duplicate, true);
+});
+
+test('CR2-2: sid で階Aに結び付いた会話が、別の階の場所から出したカードも、同じ sid の照会で見つかる。別の sid では見つからない', async () => {
+  const mkd = (name) => { const d = path.join(dir, 'work', name); fs.mkdirSync(path.join(d, '.git'), { recursive: true }); return d; };
+  const A = mkd('cr22a'); const B = mkd('cr22b');
+  const proj = path.join(dir, `proj-${n}`); fs.mkdirSync(proj, { recursive: true });
+  const ev = (t, cwd, sid) => t.tool('/event', { ts: Date.now(), kind: 'tool', agentId: null, agentType: null, text: 'x', toolName: 'Read', toolArg: 'a.md', cwd, sid });
+  await withServer(async (t) => {
+    assert.equal((await ev(t, A, 'aaaa111122223333')).status < 300, true);
+    assert.equal((await ev(t, B, 'bbbb444455556666')).status < 300, true);
+    const cmd = 'git push origin main';
+    // 会話1(階A)が、階Bの場所(worktree)から承認カードを出す
+    const id = JSON.parse((await t.tool(`/approval?cwd=${encodeURIComponent(B)}`, { command: cmd, sid: 'aaaa111122223333' })).text).id;
+    const fl = JSON.parse((await raw(t.s.port, '/building', { headers: { Cookie: 'mimamori_view=own' } })).text).floors;
+    const keyA = fl.find((f) => f.folderName === 'cr22a')?.key;
+    assert.ok(keyA, '階Aのキー');
+    assert.equal((await t.ui(`/approve-step?floor=${keyA}`, { id })).status, 204, 'カードは階Aに出る');
+    assert.equal((await t.ui(`/approve-confirm?floor=${keyA}`, { id, word: 'main' })).status, 204);
+    await t.sleep(200);
+    const chk = async (sid, cwd) => JSON.parse((await t.tool('/approval-check', { command: cmd, sid, cwd })).text);
+    assert.equal((await chk('bbbb444455556666', B)).result, 'deny', '別の会話(階B)では見つからない');
+    assert.equal((await chk('aaaa111122223333', B)).result, 'allow', '同じ会話なら、cwd が別の階でも見つかる');
+  }, { strictFloors: true, projectsDir: proj });
 });

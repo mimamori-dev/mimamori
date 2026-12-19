@@ -39,13 +39,16 @@ test('状態: エラー > 確認待ち > 作業中 > 休み。休みは社員0�
   assert.deepEqual([idle.status, idle.staff, idle.alert], ['idle', 0, null]);
 });
 
-test('承認待ちは全フロア共通なので1回だけ数え、いちばん最近動いたフロアに割り当てる', () => {
+test('承認待ちは階ごと: その階のカードの数だけがその階に出て、ビル全体の件数は階ごとの和になる', () => {
   const a = entry('demo-1', { lastEventAt: 10 });
-  const b = entry('demo-2', { lastEventAt: 99 });
-  const s = summarize([a, b], 100, { approvalsPending: 2 });
+  const b = entry('demo-2', { lastEventAt: 99, approvalsHere: 2 });
+  const s = summarize([a, b], 100, {});
   assert.equal(s.waitingCount, 2);
   assert.equal(s.floors.find((f) => f.id === 'demo-2').alert, 'approval');
+  assert.equal(s.floors.find((f) => f.id === 'demo-2').alertCount, 2);
   assert.equal(s.floors.find((f) => f.id === 'demo-1').alert, null);
+  const t = summarize([entry('demo-1', { approvalsHere: 1 }), entry('demo-2', { approvalsHere: 1 })], 100, {});
+  assert.equal(t.waitingCount, 2); assert.deepEqual(t.floors.map((f) => f.alertCount), [1, 1]);
 });
 
 test('稼働フロア数・確認待ち件数・並び順(確認待ち・エラー → 作業中 → 休み)', () => {

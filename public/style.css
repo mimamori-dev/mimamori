@@ -273,6 +273,9 @@ h1, h2 { margin: 0; }
 #phone .ph-msg { margin: 4px 0; font-size: 12px; color: #8f2b1e; line-height: 1.45; }
 /* QR は開いている間だけ、左の欄の右の画面に浮かせる(欄が長くなって通信簿が画面の外へ出ないように) */
 .ph-secret:not(.open) { display: none; }
+.ph-reason.checking::before { content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -2px; border: 2px solid #c9bdf0; border-top-color: #6a55b8; border-radius: 50%; animation: ph-spin 0.8s linear infinite; }
+@keyframes ph-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ph-reason.checking::before { animation: none; } }
 .ph-secret.open { position: fixed; z-index: 40; left: calc(var(--left-w) + var(--gap) * 2 + 8px); bottom: var(--gap); width: 210px; padding: 10px 12px; border-radius: 16px; background: #fff; border: 2px solid #8c78d0; box-shadow: 0 8px 28px rgba(60, 40, 110, 0.28); }
 :is(#phone, .ph-secret) .ph-qr img { display: block; margin: 6px auto 4px; image-rendering: pixelated; border-radius: 8px; background: #fff; }
 :is(#phone, .ph-secret) .ph-url { margin: 2px 0 6px; font-size: 12px; word-break: break-all; color: var(--ink); user-select: all; }
@@ -499,6 +502,9 @@ button.ex-row:hover, button.ex-row:focus-visible { background: #ece6f8; outline:
 .tag.is-idle .n { font-size: 12px; line-height: 1.2; border-left: 3px solid var(--c); padding-left: 4px; }
 .tag.is-idle .r { flex-basis: auto; font-size: 12px; line-height: 1.2; color: #7b7490; padding-left: 7px; white-space: normal; }
 .tag.is-working { max-width: 160px; }
+#stage.tags-dense .tag.is-working .r, #stage.tags-dense .tag.is-working .pg-now { display: none; } /* 作業中が11人以上: 並べる余地を作るため「いま:」の行だけ省く */
+#stage.tags-tight .tag.is-working { max-width: 190px; } /* 狭い画面で作業中が多い: 状態を1行にして札を低くする(文は切らない) */
+#stage.tags-tight .tag.is-working .pg-pct { white-space: nowrap; flex-basis: auto; line-height: 1.2; }
 @media (max-width: 760px) {
   .tag.is-idle .r { display: none; }
   .tag.is-idle { max-width: 80px; }
@@ -541,10 +547,16 @@ button.ex-row:hover, button.ex-row:focus-visible { background: #ece6f8; outline:
   .tag.is-working.overhead::after { height: 7px; }
 }
 
-/* 案件ボード: 名前だけの小さなチップ */
-.card.nm { padding: 3px 9px; font-size: 13px; font-weight: bold; border-radius: 12px; align-self: flex-start; }
-.card.nm .t { display: inline; -webkit-line-clamp: unset; }
-@media (max-width: 760px) { .card.nm .t { display: inline-block; max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; } } /* 愛称(役職)が長いとき、1行で省略(全文は title) */
+/* 案件ボード: 名前だけの小さなチップ。名前が長くても1行(はみ出す分は「…」)。作業中は名前の横に % だけ */
+.card.nm { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; max-width: 100%; min-width: 0; padding: 3px 9px; font-size: 13px; font-weight: bold; border-radius: 12px; align-self: flex-start; box-sizing: border-box; }
+.card.nm .t { display: block; flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; -webkit-line-clamp: unset; }
+.card.nm .card-pct { flex: none; white-space: nowrap; }
+.card.nm .card-pg { flex: none; width: 28px; margin-top: 0; }
+.card.nm .back { flex: none; white-space: nowrap; margin-left: 0; }
+.chip { max-width: 100%; min-width: 0; box-sizing: border-box; }
+.chip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 欄の中身は縮めない。overflow:hidden の名前チップは flex の最小高さが0になり、人数が多いと上下に潰れて読めなくなる(0.3.5)。入りきらない分は欄の中でスクロール */
+.col ul > li { flex: none; }
 
 /* 音声入力ボタン */
 #ib-mic { flex: none; display: inline-flex; align-items: center; gap: 6px; border: 1.5px solid #8c78d0; background: #fff; color: #5b49a8; border-radius: 16px; padding: 6px 12px; font: inherit; font-size: 13px; font-weight: bold; cursor: pointer; }
@@ -624,6 +636,9 @@ html[data-theme="washitsu"] body { background: linear-gradient(160deg, #f6f0de 0
 html[data-theme="forest"] body { background: linear-gradient(160deg, #e8f3de 0%, #d4e8cb 55%, #c3dcc0 100%); }
 html[data-theme="sunset"] body { background: linear-gradient(160deg, #ffe9d8 0%, #ffd9c4 55%, #fbc6bd 100%); }
 .ib-status .ib-keep { flex-basis: 100%; font-size: 12px; color: var(--ink-soft); }
+
+/* 前の部長(引退): 名簿の下に出す目立たない1行(席には座らない) */
+.retired-boss { margin: 6px 2px 0; font-size: 11px; line-height: 1.4; color: var(--ink-soft); opacity: 0.85; overflow-wrap: anywhere; }
 
 /* ---- スマホ(縦画面)の見え方: 担当リストを先に出し、小さな絵の重なりを減らす ---- */
 .m-zoom, #m-roster { display: none; }
@@ -772,6 +787,11 @@ html[data-theme="sunset"] body { background: linear-gradient(160deg, #ffe9d8 0%,
 .xc-bar { position: absolute; left: 6px; right: 6px; bottom: 2px; height: 3px; border-radius: 2px; background: rgba(120, 104, 150, 0.15); }
 .xc-bar::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--w); border-radius: 2px; background: #6bbf8a; }
 .xc-row.low .xc-bar::after { background: #d9584a; }
+.xc-pay-a, .xc-pay-b { display: block; }
+.xc-pay-b { font-size: 11px; margin-top: 2px; }
+.xp-cap.xc-pay { margin: 2px 0 8px; line-height: 1.45; }
+.xp-doing { margin: 6px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.xc-empty { margin: 8px 0 0; color: var(--ink-soft); }
 .xc-note { margin: 6px 0 0; font-size: 12px; color: var(--ink-soft); }
 .xc-hist { margin-top: 6px; font-size: 13px; }
 .xc-hist summary { cursor: pointer; color: #5b4aa0; font-weight: bold; min-height: 24px; }
@@ -875,3 +895,67 @@ html[data-theme="sunset"] body { background: linear-gradient(160deg, #ffe9d8 0%,
 .tts-online-confirm p { margin: 0 0 6px; }
 .tts-online-confirm[hidden], .tts-online[hidden] { display: none; }
 .tts-online-l input { flex: none; width: auto; margin: 3px 0 0; }
+
+/* お休み中の席(名札の一行・休み席の一覧)と、定時の係の週報の欄 */
+.tag .rs { flex-basis: 100%; font-size: 11px; color: #7a7290; }
+.tag .rs:empty { display: none; }
+.tag.is-idle .rs { flex-basis: auto; }
+.rest-shelf { padding: 8px 10px; }
+.rest-shelf h3 { margin: 0 0 4px; font-size: 13px; color: #5b4aa0; }
+.rs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.rs-row { all: unset; box-sizing: border-box; display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; width: 100%; padding: 3px 6px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.rs-row:hover, .rs-row:focus-visible { background: #efeaf8; outline: none; }
+.rs-row:focus-visible { box-shadow: 0 0 0 2px #7a63c8; }
+.rs-role { font-size: 12px; color: #6f6880; }
+.rs-st { font-style: normal; font-size: 12px; color: #7a7290; margin-left: auto; }
+.rs-row.s-working .rs-st { color: #2f5f86; font-weight: bold; }
+.xp-reptitle { margin: 0 0 2px; font-size: 13px; font-weight: bold; }
+.xp-repnums { list-style: none; margin: 4px 0 0; padding: 0; font-size: 13px; }
+.xp-repnums li { display: flex; justify-content: space-between; gap: 8px; }
+
+/* 名札: 重ならない並べ方(tag-layout.js)の見た目。作業中の札は名前・進み具合・トークン数だけ、お休み中は名前と短い役職だけ */
+.tag.is-working .r, .tag.is-working .rs, .tag.is-working .pg-eta { display: none; }
+.tag.is-working .pg-now { max-width: 96px; font-size: 11px; } /* 自分用だけ、いま何をしているか(撮影・スマホ・標準は文が空で hidden) */
+.tag.is-working { max-width: 104px; padding: 1px 6px 1px 6px; gap: 2px 4px; }
+.tag.is-working .pg-bar { min-width: 28px; }
+.tag.is-idle .rs { display: none; }
+.tag.is-idle .r { max-width: 7em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag.is-idle .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.tag:hover { z-index: 9999 !important; }
+.tag-links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; overflow: visible; }
+.tag-links line { stroke-width: 1.5; stroke-opacity: 0.6; }
+
+/* 作業中の文字(経過・あと約N分)が札・上の欄の枠からはみ出さないよう、縮めずに折り返す(はみ出す分は … にせず2行に分ける) */
+.tag .pg-pct { flex: 1 1 100%; min-width: 0; max-width: 100%; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.3; }
+.card.nm .card-pct { flex: 1 1 100%; min-width: 0; max-width: 100%; white-space: pre-line; overflow-wrap: anywhere; }
+.card.nm .card-doing { flex: 1 1 100%; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag.is-working { max-width: 140px; }
+@media (max-width: 760px) { .tag.is-working { max-width: 130px; } }
+
+/* 評価の加点・減点(自分用は理由つき、ほかは件数と点だけ) */
+.xc-adj { margin: 8px 0 0; font-size: 12.5px; }
+.xc-adjh { margin: 2px 0; }
+.xc-adjh.plus b, .xc-adjh.plus span { color: #1c7a3d; }
+.xc-adjh.minus b, .xc-adjh.minus span { color: #b3261e; }
+.xc-adjl { margin: 2px 0 4px; padding-left: 18px; color: var(--ink-soft); overflow-wrap: anywhere; }
+
+/* 作業中の札の1行目は「名前（担当）」。名前は必ず全部出し、長い担当だけ「…」で切る(全文は title)。待機の札は名前と担当の2行のまま */
+.tag .hd { display: flex; align-items: baseline; gap: 0 1px; flex: 1 1 calc(100% - 16px); min-width: 0; }
+.tag .hd .n { flex: none; white-space: nowrap; }
+.tag .hd .sc { flex: none; margin-left: 4px; }
+.tag.is-idle .hd { display: contents; }
+.tag.is-idle .hd .n { order: 1; }
+.tag.is-idle .hd .sc { order: 2; margin-left: 0; }
+.tag.is-idle .hd .r { order: 3; }
+#stage .tag.is-working .hd .r { display: block; flex: 0 1 auto; min-width: 0; flex-basis: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: #6f6880; padding: 0; }
+#stage .tag.is-working .hd .r:empty { display: none; }
+#stage .tag.is-working { max-width: 200px; }
+@media (max-width: 760px) { #stage .tag.is-working { max-width: 168px; } }
+
+/* 同じ担当が同時に何人も動いているとき、詳細パネルに1人ずつの作業を並べる */
+.xp-grp { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.xp-grp-b { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; width: 100%; text-align: left; font: inherit; font-size: 12px; padding: 5px 8px; border: 1px solid #d9d1ee; border-radius: 8px; background: #fff; cursor: pointer; }
+.xp-grp li.cur .xp-grp-b { background: #efe9fb; border-color: #8c78d0; }
+.xp-grp-b:hover, .xp-grp-b:focus-visible { background: #ece6f8; outline: none; }
+.xp-grp-b b { font-size: 12px; }
+.xp-grp-now { flex-basis: 100%; color: #5b5470; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
