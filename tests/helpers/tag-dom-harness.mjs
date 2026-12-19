@@ -5,7 +5,7 @@
 // 3D が出ない幅(スマホ 390 は担当リストだけ)は、名札が1枚も出ないことだけを確かめる。
 // run-all の1ファイル60秒の上限に収まるよう、幅の組ごとにファイルを分けている(検証の中身は減らさない)。
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,6 +39,15 @@ export const CASES = {
   SHOOT1600x900: { name: '撮影モード1600x900', w: 1600, h: 900, view: 'std', mobile: false },
   MOBILE390: { name: 'スマホ390', w: 390, h: 844, view: 'own', mobile: true },
 };
+
+// Chrome は子プロセスを持つ。Windows では kill() だけだと孤児が残るので、木ごと止める
+function killTree(p) {
+  if (!p || p.exitCode !== null) return;
+  try {
+    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(p.pid), '/T', '/F'], { stdio: 'ignore' });
+    else p.kill();
+  } catch { /* 終了済み */ }
+}
 
 async function cdpConnect(wsUrl) {
   const ws = new WebSocket(wsUrl);
@@ -89,24 +98,45 @@ export async function runTagDom(t, cases, defaultPort) {
   let br = null, cdp = null;
   t.after(async () => {
     try { cdp?.close(); } catch { /* 終了済み */ }
-    for (const p of [br, server]) { try { p?.kill(); } catch { /* 終了済み */ } }
+    killTree(br);
+    try { server?.kill(); } catch { /* 終了済み */ }
     await sleep(500);
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* OS の掃除に任せる */ }
   });
   for (let i = 0; i < 80; i++) { try { if ((await fetch(`http://127.0.0.1:${PORT}/projects`)).ok) break; } catch { /* まだ */ } await sleep(250); }
 
-  br = spawn(chrome, ['--headless=new', `--remote-debugging-port=${DBG}`, `--user-data-dir=${path.join(tmp, 'chrome')}`, '--no-first-run', '--no-default-browser-check',
-    '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--enable-unsafe-swiftshader', '--window-size=1920,1080', 'about:blank'], { stdio: 'ignore' });
-  let chromeErr = null; br.on('error', (e) => { chromeErr = e; });
-  let page = null;
-  for (let i = 0; i < 80 && !page; i++) {
-    try { page = (await (await fetch(`http://127.0.0.1:${DBG}/json`)).json()).find((p) => p.type === 'page'); } catch { /* まだ */ }
-    if (!page) await sleep(250);
-  }
+  // Chrome を起動し、/json/list を 100ms ごとに見て、ページが出た時点ですぐ進む(上限20秒)。出なければ Chrome を畳んで1回だけ起動し直す。
+  // 速度に関係する起動引数(拡張・バックグラウンド通信・自動更新・同期・音を切る)で、混雑した環境の起動負荷を減らす。
+  let chromeErr = null;
+  const launchChrome = async (n) => {
+    br = spawn(chrome, ['--headless=new', `--remote-debugging-port=${DBG}`, `--user-data-dir=${path.join(tmp, `chrome${n}`)}`, '--no-first-run', '--no-default-browser-check',
+      '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--metrics-recording-only', '--mute-audio', '--disable-default-apps', '--disable-breakpad',
+      '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--enable-unsafe-swiftshader', '--window-size=1920,1080', 'about:blank'], { stdio: 'ignore' });
+    br.on('error', (e) => { chromeErr = e; });
+    // 2コアの CI では、Chrome の3D描画(ソフトウェア描画)が CPU を食い切ってサーバーの応答が数十秒遅れる。子プロセスは優先度を引き継ぐので、起動直後に下げてサーバーと試験を先に走らせる
+    try { if (br.pid) os.setPriority(br.pid, os.constants.priority.PRIORITY_LOW); } catch { /* 設定できなくても続ける */ }
+    const t0 = Date.now();
+    while (Date.now() - t0 < 20_000 && br.exitCode === null) {
+      try { const pg = (await (await fetch(`http://127.0.0.1:${DBG}/json/list`, { signal: AbortSignal.timeout(3000) })).json()).find((p) => p.type === 'page' && p.webSocketDebuggerUrl); if (pg) return pg; } catch { /* まだ */ }
+      await sleep(100);
+    }
+    return null;
+  };
+  let page = await launchChrome(1);
+  if (!page) { killTree(br); await sleep(1000); page = await launchChrome(2); }
   assert.ok(page, `Chrome のページが開けない(起動の失敗: ${chromeErr?.code ?? 'なし'}、終了: ${br.exitCode ?? '動作中'})`);
   cdp = await cdpConnect(page.webSocketDebuggerUrl);
   await cdp.send('Page.enable'); await cdp.send('Runtime.enable'); await cdp.send('Network.enable');
   const evalPage = async (expr, wait = false) => (await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: wait })).result.value;
+
+  // 読み込み完了と3Dの舞台(#stage)を待つ。固定の3.5秒待ちをやめ、整ったらすぐ進む(上限10秒。その後の測定は従来どおり札の安定を待つ)
+  const pageReady = async () => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 10_000) {
+      if (await evalPage(`document.readyState === 'complete' && !!document.getElementById('stage')`).catch(() => false)) break;
+      await sleep(100);
+    }
+  };
 
   await post({ kind: 'session_start', text: '出社しました' });
   await post({ kind: 'prompt', text: '依頼を受けました', title: '架空の依頼', body: '架空の依頼です' });
@@ -117,7 +147,8 @@ export async function runTagDom(t, cases, defaultPort) {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: c.w, height: c.h, deviceScaleFactor: 1, mobile: c.mobile });
     await cdp.send('Network.setCookie', { name: 'mimamori_view', value: c.view, url: `http://127.0.0.1:${PORT}/` });
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/` });
-    await sleep(3500);
+    // Mobile passes by having 0 tags, so keep a fixed wait: polling could pass before a slow render shows tags.
+    if (c.mobile) await sleep(3500); else await pageReady();
     for (const n of counts) {
       while (started < n) await addWorker(started++);
       // 札の数と位置が1.5秒(実時間)変わらなくなったらすぐ抜ける(最大20秒)。確認は1回の呼び出しの中で行い、
@@ -151,7 +182,7 @@ export async function runTagDom(t, cases, defaultPort) {
     }
     for (let i = 0; i < started; i++) await post({ kind: 'subagent_done', text: 'できました', agentId: `a-${i}`, agentType: i < TYPES.length ? TYPES[i] : `extra-${i}` });
     started = 0;
-    await sleep(1500);
+    if (c !== cases[cases.length - 1]) await sleep(1500);
   }
   assert.deepEqual(failures, []);
 }
