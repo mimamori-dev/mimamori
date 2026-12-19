@@ -229,3 +229,12 @@ test('tools/set-bucho.mjs は上書きを書き、2回目は日時つきバッ�
     assert.equal(readOverrideFile(f).floors[floorKeyOf('C:/架空/フロアB')].current.nickname, 'タケシ部長');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// CR2-7: 生の session_id を画面・保存へ送らない(同じ ID なら同じ印になる)
+test('sessionKey は session_id そのものでなくハッシュで、同じ ID なら同じ値', () => {
+  const raw = 'abcdef12-3456-7890-secret-session-id';
+  const a = start('startup', { sid: raw }); const b = start('resume', { sid: raw }); const c = start('startup', { sid: raw + 'x' });
+  assert.ok(a.sessionKey && !a.sessionKey.includes('secret') && !a.sessionKey.includes(raw.slice(0, 8)));
+  assert.equal(a.sessionKey, b.sessionKey);
+  assert.notEqual(a.sessionKey, c.sessionKey);
+});

@@ -13,7 +13,9 @@ const ci = process.argv.indexOf('--cwd');
 const place = (ci >= 0 ? process.argv[ci + 1] : null) || process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const explicit = (at >= 0 ? process.argv[at + 1] : null) || process.env.MIMAMORI_ROOT;
 if (!explicit && !path.isAbsolute(place)) { process.stderr.write('作業フォルダ(--cwd)は絶対パスにしてください\n'); process.exit(2); }
-const root = explicit || projectRootOf(place);
+if (/^[\\/]{2}/.test(explicit || place)) { process.stderr.write('作業フォルダにネットワークの場所は使えません\n'); process.exit(2); }
+let root;
+try { root = explicit || projectRootOf(place); } catch { process.stderr.write('作業フォルダからプロジェクトの根を決められませんでした\n'); process.exit(2); }
 
 const chunks = [];
 for await (const c of process.stdin) chunks.push(c);

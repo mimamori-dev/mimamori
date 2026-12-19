@@ -3,6 +3,7 @@
 // 評価ファイルが無いフロアでは、通信簿の欄も評価の見出しも出さない(エラーにもしない)。
 import { redactText } from '/shared/redact.mjs';
 import { progressModel } from './progress-view.js';
+import { staffBoardModel, lastAtText } from './staff-board.js';
 import { restLabel, shelfMembers, shelfStatusText, reportModel } from './rest-seat.js';
 import { isOwnView, historyRows, staffScore, bossCard, barModel, fmtScore, fmtDiff, diffKind, LOW_LINE, reviewList, roundSeries, roleShort } from './exchange-view.js';
 import { salaryLines } from './salary.js';
@@ -200,6 +201,52 @@ function renderShelf() {
     ul.append(li);
   }
   shelf.replaceChildren(el('h3', null, '休み席'), ul);
+}
+
+// ---------- 社員の席(.mimamori/staff.json の名簿。働いていない人は灰色、島ごとに並べる。名簿が無い階には出さない) ----------
+const staffBox = el('section', 'panel staff-board');
+staffBox.id = 'staff-board';
+staffBox.setAttribute('aria-label', '社員の席');
+staffBox.hidden = true;
+if (leftcol) leftcol.append(staffBox); else host.append(staffBox);
+let staffKey = '';
+let staffOpen = null; // 説明を開いている社員の名前
+function renderStaff() {
+  const m = staffBoardModel(snap?.staff);
+  const key = JSON.stringify([m, staffOpen]);
+  if (key === staffKey) return;
+  staffKey = key;
+  staffBox.hidden = !m;
+  if (!m) { staffBox.replaceChildren(); return; }
+  const box = el('div', 'sb-islands');
+  for (const isl of m.islands) {
+    const g = el('div', 'sb-island');
+    g.append(el('h4', null, safe(isl.title)));
+    const ul = el('ul', 'sb-list');
+    for (const p of isl.members) {
+      const li = el('li');
+      const b = el('button', `sb-seat s-${p.state}`);
+      b.type = 'button';
+      b.dataset.name = p.name;
+      b.setAttribute('aria-expanded', staffOpen === p.name ? 'true' : 'false');
+      b.append(el('b', null, safe(p.name)), el('em', null, p.state === 'working' ? (p.working > 1 ? `作業中×${p.working}` : '作業中') : ''));
+      b.addEventListener('click', () => { staffOpen = staffOpen === p.name ? null : p.name; renderStaff(); });
+      li.append(b);
+      if (staffOpen === p.name) li.append(el('p', 'sb-note', `${safe(p.note) || '(説明なし)'} / ${lastAtText(p.lastAt)}`));
+      ul.append(li);
+    }
+    g.append(ul);
+    box.append(g);
+  }
+  if (m.temp.length) {
+    const g = el('div', 'sb-island');
+    g.append(el('h4', null, '臨時'));
+    const ul = el('ul', 'sb-list');
+    for (const x of m.temp) { const li = el('li'); li.append(el('span', 'sb-seat s-working', `${safe(x.type)} 作業中${x.working > 1 ? `×${x.working}` : ''}`)); ul.append(li); }
+    g.append(ul);
+    box.append(g);
+  }
+  staffBox.replaceChildren(el('h3', null, `社員の席(${m.count}人)`), box);
 }
 
 function close() { openList = null; openSeat = null; openReview = null; panel.hidden = true; panel.replaceChildren(); }
@@ -469,7 +516,7 @@ function open(seat) {
 window.addEventListener('mimamori:snapshot', (e) => {
   if (!e.detail) return;
   snap = e.detail;
-  try { renderShelf(); renderCard(); if (openSeat || openReview !== null || openList) renderPanelSafe(); } catch { /* 画面を止めない */ }
+  try { renderShelf(); renderStaff(); renderCard(); if (openSeat || openReview !== null || openList) renderPanelSafe(); } catch { /* 画面を止めない */ }
 });
 window.addEventListener('mimamori:review-click', (e) => {
   const i = e.detail?.i;
@@ -497,5 +544,5 @@ if (list) {
   list.addEventListener('click', pick);
   list.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(e); } });
 }
-scope.onDispose(() => { panel.remove(); card.remove(); shelf.remove(); });
+scope.onDispose(() => { panel.remove(); card.remove(); shelf.remove(); staffBox.remove(); });
 }

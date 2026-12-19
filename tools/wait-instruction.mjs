@@ -21,7 +21,8 @@ const ID_OK = /^[A-Za-z0-9_-]{1,100}$/;
 const tf = toolFloor({ argv: process.argv.slice(2) });
 if (tf.error) { process.stderr.write(`階を決められませんでした: ${tf.error}\n`); process.exit(2); }
 // 記録ファイル: 明示の指定、データ置き場、どちらも無ければ一時フォルダ(ポート+階ごと。場所は名前に出さずハッシュにする)
-const floorTag = tagOf(tf.floor ?? projectRootOf(tf.place));
+let floorTag;
+try { floorTag = tagOf(tf.floor ?? projectRootOf(tf.place)); } catch { process.stderr.write('階を決められませんでした: 作業フォルダから根を決められません\n'); process.exit(2); }
 const seenFile = process.env.OFFICE_WAIT_SEEN_FILE
   || path.join(process.env.OFFICE_DATA_DIR || os.tmpdir(), `mimamori-wait-seen-${port}-${floorTag}.json`);
 

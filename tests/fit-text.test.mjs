@@ -22,7 +22,7 @@ test('breakEta: 「作業中・経過12分・あと約8分(予想)」は予想�
   assert.equal(boardShort('作業中・経過12分'), '経過12分');
   assert.equal(boardShort('78%・約1分'), '78%・約1分');
   const pm = progressModel(null, { working: true, state: 'none', workedMin: 12, estimate: { min: 8 } });
-  assert.equal(breakEta(pm.tagLine), '作業中・経過12分\nあと約8分(予想)');
+  assert.equal(breakEta(pm.tagLine), '60%\nあと約8分(予想)'); // 目安の %(12÷(12+8))
 });
 test('CSS: 作業中の札・上の欄の文字は折り返し(縮めない)、名前は … で収める', () => {
   const css = fs.readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');

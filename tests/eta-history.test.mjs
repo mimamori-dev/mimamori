@@ -97,8 +97,8 @@ test('経過が中央値を超えたら再予想: 75→90→最大の順に経�
   assert.equal(estimateOf(createState(roster), { seat: 'a', type: 'k' }, T0, T0 + 20 * MIN).guess, true);
   assert.equal(estimateOf(createState(roster), { seat: 'a', type: 'k' }, T0, T0 + 13 * MIN).min, 7); // 履歴なし・残り2分: 経過13の半分=6.5→7
   const pm = progressModel(null, { state: 'none', workedMin: 40, estimate: over });
-  assert.equal(pm.tagLine, '作業中・経過40分・あと約20分(再予想・目安)');
-  assert.equal(breakEta(pm.tagLine), '作業中・経過40分\nあと約20分(再予想・目安)');
+  assert.equal(pm.tagLine, '67%・あと約20分(再予想・目安)'); // 目安の %: 40÷(40+20)
+  assert.equal(breakEta(pm.tagLine), '67%\nあと約20分(再予想・目安)');
 });
 
 test('再予想の回数と、最後の再予想と実際の終了とのずれが accuracy に入る', () => {

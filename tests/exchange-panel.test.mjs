@@ -81,7 +81,7 @@ test('人形を押すと、役職・いまの作業・進み具合/予想・評�
   assert.match(txt, /ケイくん/);
   assert.match(txt, /実装担当/);
   assert.match(txt, /いまの作業: テストを書く/);
-  assert.match(txt, /作業中・経過7分/);
+  assert.match(txt, /70%/); // 目安の %(7÷(7+3))
   assert.match(txt, /あと約3分\(予想\)/);
   assert.match(txt, /評価/);
   assert.match(txt, /8/);

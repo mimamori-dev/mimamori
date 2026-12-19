@@ -38,6 +38,12 @@ const DEPTS = [
   // 環境影響チェック部・アクセス審査部は手前の空き(会議テーブルの左前、会議室の右)に置く。机は各1席(将来は同じ列に足せる)
   { name: '環境影響チェック部', color: '#8fd0c0', rug: '#dcf3ed', x: -2.8, z: 4.55, w: 3.8, d: 2.1, sign: [-2.8, 0.3, 7.1] },
   { name: 'アクセス審査部', color: '#e0b070', rug: '#f8ead2', x: 11.05, z: 4.5, w: 2.7, d: 2.1, sign: [12.2, 0.3, 7.1] },
+  // 採点部(名前が scorer- で始まる担当)。部屋を広げず、ほかの部署の敷物・机・名札と重ならない空きの3か所に分けて置く。
+  // 机は小さめ(scale 0.7)。札は奥の列の上の壁に1つだけ(手前の2か所は同じ色の敷物だけ)
+  { name: '採点部', color: '#d58fc2', rug: '#f6deef', x: -7.425, z: -6.5, w: 7.05, d: 1.5, sign: [-10.8, 4.6, -7.3] }, // 制作部の後ろ(奥の壁ぎわ)
+  { name: '採点部', color: '#d58fc2', rug: '#f6deef', x: 5.3, z: 4.585, w: 3.2, d: 1.93, sign: null }, // 調査部の手前(会議テーブルの右前と会議室のあいだ)
+  { name: '採点部', color: '#d58fc2', rug: '#f6deef', x: 0.75, z: 4.585, w: 3.2, d: 1.93, sign: null }, // 会議テーブルの手前(環境影響チェック部と会議室のあいだ)
+  { name: '採点部', color: '#d58fc2', rug: '#f6deef', x: -5.6, z: 4.225, w: 1.7, d: 2.15, sign: null }, // SNS部と環境影響チェック部のあいだ
 ];
 // 社長室(ガラスで仕切った小部屋)。奥の壁の中央、会議テーブルの真後ろ(制作部と検証部のあいだの空き)に置く。
 // 床を広げず、既存の机・名札・カメラ範囲(VIEW_W/VIEW_H)に影響しない。部長は机の列と会議テーブルのあいだから入口へ歩く
@@ -71,6 +77,17 @@ const SEATS = {
   'sns-writer': { x: -8.8, z: 3.2, color: '#7fd0d8', hair: '#3a3333', straight: true, tagZ: 1.7 }, // SNS部(左手前の空き)
   'pc-impact-checker': { x: -2.8, z: 3.6, color: '#8fd0c0', hair: '#4a3a30', tagZ: 1.7 }, // 環境影響チェック部(会議テーブルの左前)
   'access-auditor': { x: 11.05, z: 3.6, color: '#e0b070', hair: '#3a3333', tagZ: 1.7 }, // アクセス審査部(会議室の右)
+  // 採点部の席(dept が score / 採点部 の担当を、並び順で score-N に割り当てる)。scale は机・いす・人形の大きさ。
+  // exit: 席から通路(AISLE_Z)までの道。meet: 会議テーブルへ集まるときに通る点(無ければ exit)。奥の4席は制作部の机のすき間(x=-7.45)から出る
+  'score-1': { x: -10.08, z: -6.8, color: '#e6a3d2', hair: '#3f3530', scale: 0.7, tagZ: 0.8, exit: [{ x: -10.08, z: -7.25 }, { x: -7.45, z: -7.25 }, { x: -7.45, z: -1.8 }] },
+  'score-2': { x: -8.6, z: -6.8, color: '#d9b0e8', hair: '#2f2a2a', scale: 0.7, tagZ: 0.8, lift: 1.4, exit: [{ x: -8.6, z: -7.25 }, { x: -7.45, z: -7.25 }, { x: -7.45, z: -1.8 }] },
+  'score-3': { x: -6.3, z: -6.8, color: '#f0b5c8', hair: '#56483d', scale: 0.7, tagZ: 0.8, exit: [{ x: -6.3, z: -7.25 }, { x: -7.45, z: -7.25 }, { x: -7.45, z: -1.8 }] },
+  'score-4': { x: -4.8, z: -6.8, color: '#c9a6dc', hair: '#4a3a30', scale: 0.7, tagZ: 0.8, lift: 1.4, exit: [{ x: -4.8, z: -7.25 }, { x: -7.45, z: -7.25 }, { x: -7.45, z: -1.8 }] },
+  'score-5': { x: -0.05, z: 4.0, color: '#e8a8c0', hair: '#3a3333', scale: 0.7, tagZ: 1.3, tagX: 0.1, meet: [{ x: -0.05, z: 3.35 }], exit: [{ x: -0.05, z: 3.35 }, { x: 3.4, z: 3.35 }, { x: 3.4, z: -1.8 }] },
+  'score-6': { x: 1.6, z: 4.0, color: '#d4a0e0', hair: '#6b4a33', scale: 0.7, tagZ: 1.3, tagX: -0.15, lift: 1.4, meet: [{ x: 1.6, z: 3.35 }], exit: [{ x: 1.6, z: 3.35 }, { x: 3.4, z: 3.35 }, { x: 3.4, z: -1.8 }] },
+  'score-7': { x: -5.6, z: 3.6, color: '#efb0d8', hair: '#2f2a2a', scale: 0.7, tagZ: 1.3, meet: [{ x: -5.8, z: 2.95 }, { x: -5.8, z: 2.3 }], exit: [{ x: -5.8, z: 2.95 }, { x: -5.8, z: -1.8 }] },
+  'score-8': { x: 4.5, z: 4.0, color: '#e9a9cf', hair: '#4a3a30', scale: 0.7, tagZ: 1.3, tagX: 0.1, meet: [{ x: 4.5, z: 3.35 }], exit: [{ x: 4.5, z: 3.35 }, { x: 3.4, z: 3.35 }, { x: 3.4, z: -1.8 }] },
+  'score-9': { x: 6.1, z: 4.0, color: '#d9a3e2', hair: '#3f3530', scale: 0.7, tagZ: 1.3, tagX: -0.15, lift: 1.4, meet: [{ x: 6.1, z: 3.35 }], exit: [{ x: 6.1, z: 3.35 }, { x: 3.4, z: 3.35 }, { x: 3.4, z: -1.8 }] },
   president: { x: PR.seat.x, z: PR.seat.z, color: '#7f8fb0', hair: '#2f2a2a', lift: 0.3 },
 };
 const DONE_SHOW_MS = 4000;
@@ -261,13 +278,15 @@ for (const d of DEPTS) {
     ? mesh(new THREE.CylinderGeometry(d.w / 2, d.w / 2, 0.04, 40), mat(d.rug), d.x, 0.04, d.z)
     : mesh(box(d.w, 0.04, d.d), mat(d.rug), d.x, 0.04, d.z);
   rug.castShadow = false;
+  d.rugMesh = rug;
+  d.signObj = null;
+  if (!d.sign) continue; // 札なしの敷物(採点部の手前の2か所)
   const tag = el('div', 'dept', d.name);
   tag.style.setProperty('--c', d.color);
   const o = new CSS2DObject(tag);
   o.position.set(...d.sign);
   tag.style.zIndex = 58; // 名札(50〜55)の下に隠れて部署名が読めなくならないよう、名札より上
   scene.add(o);
-  d.rugMesh = rug;
   d.signObj = o; // 席の並べ直し(layoutOffice)で、空の部署の絨毯と札を隠すために持っておく
 }
 
@@ -340,12 +359,15 @@ function buildSeat(seatId, cfg) {
   scene.add(root);
   const tint = new THREE.Color(cfg.color);
   const chairColor = '#' + tint.clone().lerp(new THREE.Color('#ffffff'), 0.35).getHexString();
-  chair(0, 0, 0, chairColor, root);
+  // scale: 小さい机の席(採点部)。root は縮めない(歩く道・名札の位置は世界の長さのまま)。いす・机・人形だけ縮める
+  const seatScale = cfg.scale ?? 1;
+  chair(0, 0, 0, chairColor, root).scale.setScalar(seatScale);
 
   let laptopBack = null;
   if (!cfg.table) {
     const desk = new THREE.Group();
-    desk.position.set(0, 0, 0.95);
+    desk.position.set(0, 0, 0.95 * seatScale);
+    desk.scale.setScalar(seatScale);
     root.add(desk);
     mesh(box(2.1, 0.12, 1.0), mat('#f3e3cc'), 0, 1.0, 0, desk);
     mesh(box(2.0, 0.9, 0.08), mat('#ead6bb'), 0, 0.5, 0.42, desk);
@@ -369,6 +391,7 @@ function buildSeat(seatId, cfg) {
 
   const body = new THREE.Group();
   root.add(body);
+  body.scale.setScalar(seatScale);
   const tintMeshes = []; // 部長の色が変わったとき(自動交代)に塗り直す部品
   tintMeshes.push(mesh(new THREE.CylinderGeometry(0.3, 0.42, 0.75, 10), mat(cfg.color), 0, 1.0, 0, body));
   const dome = mesh(new THREE.SphereGeometry(0.42, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), mat(cfg.color), 0, 1.36, 0, body);
@@ -614,7 +637,8 @@ function planMeetingPaths() {
   slots.forEach((v, i) => { if (Math.abs(v - 180) < Math.abs(slots[far] - 180)) far = i; });
   slots.splice(far, 1);
   const sideOf = (a) => a.cfg.x + (a.cfg.x < 0 ? 1.9 : -1.9);
-  const entryOf = (id, a) => (AISLE_SEATS.has(id) ? { x: sideOf(a), z: AISLE_Z } : { x: a.cfg.x, z: a.cfg.z - 1.3 });
+  const wayOf = (a) => a.cfg.meet ?? a.cfg.exit; // 決まった道のある席(採点部)は、その道の最後の点から円周へ
+  const entryOf = (id, a) => (wayOf(a) ? wayOf(a).at(-1) : AISLE_SEATS.has(id) ? { x: sideOf(a), z: AISLE_Z } : { x: a.cfg.x, z: a.cfg.z - 1.3 });
   // 円周上で追い越し・すれ違いが起きないよう、入口の角度の順に立ち位置を割り当てる
   const sorted = guests
     .map(([id, a]) => ({ id, a, ang: ringAngle(entryOf(id, a)) }))
@@ -623,7 +647,8 @@ function planMeetingPaths() {
     /** @type {Pt[]} */
     const pts = [{ x: a.cfg.x, z: a.cfg.z }];
     const e = entryOf(id, a);
-    if (AISLE_SEATS.has(id)) pts.push({ x: e.x, z: a.cfg.z }, e);
+    if (wayOf(a)) pts.push(...wayOf(a));
+    else if (AISLE_SEATS.has(id)) pts.push({ x: e.x, z: a.cfg.z }, e);
     else pts.push(e);
     pts.push(ringPt(ang));
     const goal = slots[i];
@@ -680,6 +705,7 @@ const chainOf = (pts, focus) => {
 function toAisle(id, a) {
   const pts = [{ x: a.cfg.x, z: a.cfg.z }];
   if (a.cfg.straight) { pts.push({ x: a.cfg.x, z: AISLE_Z }); return pts; }
+  if (a.cfg.exit) { pts.push(...a.cfg.exit); return pts; } // 決まった道のある席(採点部)
   const side = a.cfg.x + (a.cfg.x < 0 ? 1.9 : -1.9);
   if (AISLE_SEATS.has(id)) pts.push({ x: side, z: a.cfg.z }, { x: side, z: AISLE_Z });
   else pts.push({ x: a.cfg.x, z: a.cfg.z - 1.3 }, { x: a.cfg.x, z: AISLE_Z });
@@ -888,7 +914,12 @@ function colorOfName(name) {
 const doneFrom = new Map(); // 完了のハートを全員同時に出さないよう、1人ずつ時間をずらして出す
 let nextDoneAt = 0; // 次の完了を見せてよい時刻(全担当をまたいで1人ずつ)
 const doneGap = () => (mobileMq.matches ? 2000 : 900);
-const shownStatus = (m) => (m.status === 'done' && (Date.now() > (doneUntil.get(m.seat) ?? 0) || Date.now() < (doneFrom.get(m.seat) ?? 0)) ? 'idle' : m.status);
+// 裏で長い作業(テストなど)を待っている間も作業中の動きにする。進み具合が途中(done < total)で、サーバーがまだ新しいとみなしている
+// (30分以内)うちは「作業中」として描く。一覧の無い人・終わった進み具合は今までどおり
+const unfinishedProgress = (m) => Number.isInteger(m.progress?.total) && Number.isInteger(m.progress?.done) && m.progress.total > 0 && m.progress.done < m.progress.total;
+// 部長は、指示の待ち受けが動いていれば、手が空いていても席にいる
+const buchoStandby = (m, st) => m.seat === 'bucho' && st === 'idle' && ibInfo?.listening === true;
+const shownStatus = (m) => (m.status !== 'working' && unfinishedProgress(m) ? 'working' : m.status === 'done' && (Date.now() > (doneUntil.get(m.seat) ?? 0) || Date.now() < (doneFrom.get(m.seat) ?? 0)) ? 'idle' : m.status);
 
 // 名簿にない席(人形・机・名札)は隠す。プロジェクトやフォルダを変えると、社員の構成が変わって見える。社長室は常に出す
 function showRosterSeats(members) {
@@ -932,7 +963,7 @@ function layoutOffice(ids, hasRoster) {
   AISLE_SEATS.clear();
   for (const s of AISLE_BASE) AISLE_SEATS.add(s);
   for (const a of avatars.values()) { a.cfg = { ...a.baseCfg }; a.root.position.set(a.cfg.x, 0, a.cfg.z); }
-  DEPTS.forEach((d, i) => { const on = !compact || i === 0; d.rugMesh.visible = on; d.signObj.visible = on; });
+  DEPTS.forEach((d, i) => { const on = !compact || i === 0; d.rugMesh.visible = on; if (d.signObj) d.signObj.visible = on; });
   if (!compact) { replanWalks(); return; }
   const nMid = ids.length <= 4 ? ids.length : ids.length <= 8 ? 4 : 6;
   const nBack = Math.min(BACK_SLOTS.length, ids.length - nMid);
@@ -946,7 +977,7 @@ function layoutOffice(ids, hasRoster) {
     const s = slots[i];
     if (!a || !s) return;
     const { x, z, aisle } = a.cfg.table ? { x: a.cfg.x, z: a.cfg.z, aisle: false } : s;
-    a.cfg = { ...a.baseCfg, x, z, straight: false, lift: (i % 2) * 1.6, tagX: undefined, tagZ: s.tagZ, bdx: undefined }; // 隣どうしの吹き出しが重ならないよう、交互に高さをずらす
+    a.cfg = { ...a.baseCfg, x, z, straight: false, exit: undefined, meet: undefined, lift: (i % 2) * 1.6, tagX: undefined, tagZ: s.tagZ, bdx: undefined }; // 隣どうしの吹き出しが重ならないよう、交互に高さをずらす
     a.root.position.set(x, 0, z);
     if (aisle) AISLE_SEATS.add(id); else AISLE_SEATS.delete(id);
   });
@@ -1106,7 +1137,7 @@ for (const [id, a] of avatars) {
 // 毎フレーム: 机のランプ(席で働いている間だけ)・「作業開始!」の札
 function stepPresence(a) {
   const st = a.status ?? 'idle';
-  const on = st !== 'idle' && st !== 'done' && (!a.chain || a.s <= 0.01);
+  const on = (st !== 'idle' || a.standby === true) && st !== 'done' && (!a.chain || a.s <= 0.01);
   if (on !== a.lampOn) {
     a.lampOn = on;
     a.lampMat.color.set(on ? LAMP_ON : LAMP_OFF);
@@ -1515,9 +1546,10 @@ function renderAvatars() {
     a.tagObj.visible = a.onRoster !== false && !a.tagMerged && !a.tagCapped;
     const st = shownStatus(m);
     a.status = st;
+    a.standby = buchoStandby(m, st);
     const tg = a.tagObj.element.classList;
     tg.toggle('is-working', st === 'working');
-    tg.toggle('is-idle', st === 'idle');
+    tg.toggle('is-idle', st === 'idle' && !a.standby);
     tg.toggle('rv-dim', st === 'idle' && reviewActive() && m.seat !== 'bucho' && !rvWanted.has(aid(m.seat))); // レビュー中は、待機の名札を薄くして会議室の名札を読みやすくする
     if (a.pg) { // 推測で%は作らない。一覧が無い作業は「進行中」だけ(バーなし)
       const pSrc = g?.leader ? g.slow : m; // まとめた札の進み具合は、いちばん遅い人のもの
@@ -1564,6 +1596,7 @@ function renderAvatars() {
     else if (st === 'working') { if (m.seat === 'bucho') { kind = 'working'; text = m.bubble || '作業中'; } } // 担当は名札(進捗付き)が出るので、頭上の「作業中」吹き出しは出さない
     else if (st === 'done') { if (m.seat === 'bucho' || doneLeft-- > 0) { kind = 'done'; text = 'できました'; heart = m.seat === 'bucho' || heartLeft-- > 0; } }
     else if (st === 'waiting' && m.seat === 'bucho' && current.waiting?.kind === 'idle') { kind = 'quiet'; text = '社長の次の指示待ち'; }
+    else if (a.standby) { kind = 'quiet'; text = '指示を待っています'; }
     else if (st === 'waiting' && m.seat === 'bucho' && current.waiting?.text) { kind = 'waiting'; text = clip(current.waiting.text, 44); }
     else if (st === 'waiting') { kind = 'waiting'; text = m.bubble || '確認待ち'; }
     else if (m.seat === 'bucho' && m.bubble) {
@@ -1913,7 +1946,7 @@ function renderBoard() {
   const rv = current.reviewing;
   const idleNames = new Map(); // 席ごとの nickname(同じ名前は無いので ×N にはならない)
   for (const m of current.members) {
-    if (shownStatus(m) !== 'idle') continue;
+    if (shownStatus(m) !== 'idle' || buchoStandby(m, 'idle')) continue; // 待ち受け中の部長は「待機」に並べない(席にいる)
     idleNames.set(seatNick(m), { n: 1, c: colorOfSeat(m.seat), role: m.roleFull ?? seatRole(m) });
   }
   for (const col of document.querySelectorAll('#board .col')) {
@@ -2526,7 +2559,7 @@ function animate(now = 0) {
       a.tagObj.element.classList.toggle('overhead', up);
       if (!up) a.tagObj.position.set(a.cfg.tagX ?? 0, 0.1, a.cfg.tagZ ?? (a.cfg.table ? 2.95 : 1.85));
     }
-    if (up) a.tagObj.position.set(0, TAG_UP_Y + a.stand, 0);
+    if (up) a.tagObj.position.set(0, TAG_UP_Y * (a.cfg.scale ?? 1) + a.stand, 0); // 小さい人形(採点部)は頭の高さも低い
     const want = st === 'working' || st === 'done' || away ? 0.32 : 0;
     a.stand += (want - a.stand) * 0.08;
     let y = a.stand;

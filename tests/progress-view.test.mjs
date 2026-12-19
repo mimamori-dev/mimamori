@@ -98,13 +98,20 @@ test('いま何をしているか(doing): 自分用だけ1行(40字まで)。標
   assert.ok([...progressModel(null, { own: true, doing: 'あ'.repeat(80) }).current].length <= 40);
 });
 
-test('一覧が無い席の予想: 「あと約N分(予想)」を付け、% は出さない', () => {
+test('一覧が無い席の予想: 「あと約N分(予想)」を付け、目安の % とゲージを出す', () => {
   assert.equal(estimateText({ min: 8, basis: 'history' }), 'あと約8分(予想)');
   assert.equal(estimateText({ min: 0, basis: 'default' }), 'もうすぐ(予想)');
   assert.equal(estimateText(null), '');
   const m = progressModel(null, { state: 'none', workedMin: 2, estimate: { min: 8, basis: 'default' } });
-  assert.equal(m.tagLine, '作業中・経過2分・あと約8分(予想)');
+  assert.equal(m.tagLine, '20%・あと約8分(予想)'); // 2÷(2+8)
+  assert.equal(m.kind, 'pct');
+  assert.equal(m.pct, 20);
+  assert.equal(m.agentsNote, '(目安)');
   assert.equal(m.eta, 'あと約8分(予想)');
-  assert.equal(m.pct, null);
+  // 予想が無い・経過1分未満・準備中は、% を作らず従来どおり
   assert.equal(progressModel(null, { state: 'none', workedMin: 2 }).tagLine, '作業中・経過2分');
+  assert.equal(progressModel(null, { state: 'none', workedMin: 0, estimate: { min: 8 } }).pct, null);
+  assert.equal(progressModel(null, { state: 'preparing', workedMin: 2, estimate: { min: 8 } }).kind, 'prep');
+  // もうすぐ(残り0)でも 95% で止める
+  assert.equal(progressModel(null, { state: 'none', workedMin: 60, estimate: { min: 0 } }).pct, 95);
 });

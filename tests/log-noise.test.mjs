@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { createState, applyEvent, snapshot as snapshotAny } from '../lib/state.mjs';
+import { sanitizeEvent } from '../lib/guard.mjs';
 import { stripPasteMarks, fixGarble, isGarbageOnly } from '../lib/redact.mjs';
 import { startTestServer, raw as rawStd, openSse as openSseStd, OWN } from './helpers.mjs';
 // 中身を見るテストは「自分用の表示」で読む
@@ -52,12 +53,23 @@ test('CP932 のバイト列(化けた入力)は、U+FFFD の連続が「…」�
 
 test('化けだけ(読める文字が無い)の通知は出さない', async () => {
   await withServer(async (s) => {
-    const r = await raw(s.port, '/event', { method: 'POST', headers: J, body: jsonWith('tool', Buffer.concat([SJIS_AIU, Buffer.from(' ')])) });
+    const r = await raw(s.port, '/event', { method: 'POST', headers: J, body: jsonWith('say', Buffer.concat([SJIS_AIU, Buffer.from(' ')])) });
     assert.notEqual(r.status, 204);
     const log = await logOf(s);
     assert.equal(log.length, 0, JSON.stringify(log));
     assert.ok(!JSON.stringify(log).includes('�'));
   });
+});
+
+// CR2-6: 化けだけの本文でも、状態を動かす合図(stop など)は捨てない(捨てると席が working のまま残る)
+test('化けだけの本文でも stop・prompt・tool・subagent_done は受けて、本文を空にする', () => {
+  for (const kind of ['stop', 'prompt', 'tool', 'subagent_done']) {
+    const out = sanitizeEvent({ ts: 1, kind, text: '\uFFFD\uFFFD', message: '\uFFFD' });
+    assert.ok(out, kind);
+    assert.ok(!JSON.stringify(out).includes('\uFFFD'), kind);
+    assert.equal(out.text, '', kind);
+  }
+  for (const kind of ['say', 'ask', 'waiting']) assert.equal(sanitizeEvent({ ts: 1, kind, text: '\uFFFD\uFFFD' }), null, kind);
 });
 
 test('化けの判定: 読める文字が残れば出す・無ければ化けだけ', () => {

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 const src = fs.readFileSync(new URL('../public/approve.js', import.meta.url), 'utf8');
 
 test('NT-12・SH-11: 自分用でない表示は、ボタンを作る前に return する(どの段でも)', () => {
-  const i = src.indexOf('if (!ownView()) {');
+  const i = src.indexOf('if (!ownView()');
   assert.ok(i > 0, '自分用でないときの分岐がある');
   const branch = src.slice(i, src.indexOf('} else if', i));
   assert.match(branch, /OWN_HINT/);
@@ -16,6 +16,16 @@ test('NT-12・SH-11: 自分用でない表示は、ボタンを作る前に retu
   // 分岐は、段ごとのボタン(mk)を作る処理より前にある
   assert.ok(i < src.indexOf("mk('go'"), 'ボタンを作る前');
   assert.ok(i < src.indexOf("mk('deny"), 'ボタンを作る前');
+});
+
+// CR2-9: 許可を与えるボタンだけ隠す。取り消す・許可を取り消すは、標準/撮影表示でも残す(押し間違いで困るのは許可のほう)
+test('CR2-9: 自分用でない表示でも、grace(取り消す)と approved(許可を取り消す)の段は取り消しボタンを作る', () => {
+  const i = src.indexOf('if (!ownView()');
+  const cond = src.slice(i, src.indexOf('{', i));
+  assert.match(cond, /grace/, 'grace は隠す分岐から外す');
+  assert.match(cond, /approved/, 'approved は隠す分岐から外す');
+  assert.ok(/step === 'grace'[\s\S]*?mk\('deny big', '取り消す'/.test(src));
+  assert.ok(/step === 'approved'[\s\S]*?mk\('deny', '許可を取り消す'/.test(src));
 });
 
 test('NT-12: 成果物の欄は撮影モード(Cookie std)で件数だけにする', () => {

@@ -2,7 +2,8 @@
 // 戻り値: Map(名簿の席 id -> 3D の人形 id。座れない人は '')。部長・社長室は対象外。
 // 優先: 作業中 > 確認待ち・レビュー中 > 待機・完了・休み。席が足りないときは、優先の低い人から降ろして(休み席へ回す)、動いている人を必ず座らせる。
 const rankOf = (m) => (m.status === 'working' ? 0 : m.status === 'waiting' || m.status === 'reviewing' ? 1 : 2);
-export const deptKind = (d) => (/^(dev|開発)/.test(String(d ?? '')) ? 'dev' : /^(research|調査)/.test(String(d ?? '')) ? 'research' : null);
+// 採点部は「採点部」で始まる名前か score だけ(学校の見立ての「採点・検定科」は検証の部署なので含めない)
+export const deptKind = (d) => (/^(dev|開発)/.test(String(d ?? '')) ? 'dev' : /^(research|調査)/.test(String(d ?? '')) ? 'research' : /^(score|採点部)/.test(String(d ?? '')) ? 'score' : null);
 
 /** @param {{seat:string,status?:string,dept?:string}[]} members @param {string[]} avatarIds */
 export function planSeats(members, avatarIds) {
@@ -14,7 +15,7 @@ export function planSeats(members, avatarIds) {
   const sit = (o, id) => { out.set(o.m.seat, id); owner.set(id, o); };
   // 1) 自分の席の人形がある人は、そこへ
   for (const o of sorted) if (ids.has(o.m.seat) && !owner.has(o.m.seat)) sit(o, o.m.seat);
-  // 2) 開発部・調査部の人は、その部署の空き席へ(動いている人から)
+  // 2) 開発部・調査部・採点部の人は、その部署の空き席へ(動いている人から)
   const pool = (k) => [...ids].filter((id) => id.startsWith(`${k}-`)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   const wait = [];
   for (const o of sorted) {

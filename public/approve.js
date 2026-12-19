@@ -95,8 +95,8 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
     const bar = el('div', 'ap-bar');
     const mk = (cls, text, fn) => { const b = el('button', `ap-btn ${cls}`, text); b.type = 'button'; b.addEventListener('click', fn); return b; };
     const spacer = el('span', 'ap-gap');
-    if (!ownView()) {
-      // 撮影モード・標準の表示では承認・拒否とも操作ボタンを描かない(NT-12・SH-11。画面共有での押し間違いを防ぐ)
+    if (!ownView() && step !== 'grace' && step !== 'approved') {
+      // 撮影モード・標準の表示では、許可を与える側(承認・拒否)の操作ボタンを描かない(NT-12・SH-11。画面共有での押し間違いを防ぐ)。取り消す側(grace・approved)は残す
       box.append(el('p', 'ap-pc', OWN_HINT));
       return;
     } else if (step === 'card' || step === 'mismatch') {

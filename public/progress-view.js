@@ -19,6 +19,12 @@ export function estimateText(est) {
   return est.min === 0 ? 'もうすぐ(予想)' : `あと約${est.min}分(予想)`;
 }
 
+/** 一覧が無い席の目安の %: 経過 ÷ (経過 + 予想の残り)。1〜95(終わりは見えないので 100 にしない)。出せなければ null */
+export function estimatePct(workedMin, est) {
+  if (!Number.isInteger(workedMin) || workedMin < 1 || !est || !Number.isInteger(est.min) || est.min < 0 || est.min > ETA_MAX) return null;
+  return Math.max(1, Math.min(95, Math.round((workedMin / (workedMin + Math.max(est.min, 0.5))) * 100)));
+}
+
 const etaOk = (v) => (Number.isInteger(v) && v >= 1 && v <= ETA_MAX ? v : null);
 
 /** 上の欄(作業中)用の短い進み具合。「40%・約15分」「作業中・経過N分」(完了数は出さない。分は目安があるときだけ) */
@@ -54,6 +60,9 @@ export function progressModel(p, { own = false, working = true, state = null, wo
     const et = estimateText(estimate);
     const tl = et ? `${wl}・${et}` : wl;
     base.eta = et;
+    // 一覧が無い席にも、経過と予想の残りから出す目安の % とゲージを出す。「(目安)」を添え、95% で止める
+    const guessPct = state !== 'preparing' ? estimatePct(workedMin, estimate) : null;
+    if (guessPct !== null) return { kind: 'pct', ...base, pct: guessPct, etaMin: etaOk(estimate.min), label: `${guessPct}%`, tagLine: `${guessPct}%・${et}`, agentsNote: '(目安)', estimated: true };
     if (state === 'preparing') return { kind: 'prep', ...base, label: wl, tagLine: tl };
     if (state === 'none') return { kind: 'nolist', ...base, label: wl, tagLine: tl };
     return { kind: 'busy', ...base, label: wl, tagLine: tl };

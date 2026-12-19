@@ -38,9 +38,23 @@ async function cdpConnect(wsUrl) {
   return { send, close: () => ws.close() };
 }
 
+// 混雑した環境(CI の2コアなど)では、Chrome の描画にサーバーが押されて応答が5秒を超えることがある。応答待ちは15秒にし、時間切れのときだけ最大3回送り直す(同じ担当の開始・依頼は何度届いても同じ席になる)
 async function post(ev) {
-  const r = await fetch(`http://127.0.0.1:${PORT}/event`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: CWD, ...ev }), signal: AbortSignal.timeout(5000) });
-  assert.ok(r.ok, `イベント送信 ${ev.kind} ${r.status}`);
+  let last;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const tp = Date.now();
+    try {
+      const r = await fetch(`http://127.0.0.1:${PORT}/event`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: CWD, ...ev }), signal: AbortSignal.timeout(30_000) });
+      assert.ok(r.ok, `イベント送信 ${ev.kind} ${r.status}`);
+      if (process.env.TAG_DOM_TRACE && Date.now() - tp > 1000) console.error(`[trace] post ${ev.kind} ${Date.now() - tp}ms`);
+      return;
+    } catch (e) {
+      if (e?.name !== 'TimeoutError' && e?.message !== 'fetch failed') throw e; // 混雑での時間切れ・接続のリセットだけ送り直す(assert の失敗は即失敗)
+      if (process.env.TAG_DOM_TRACE) console.error(`[trace] post失敗 ${ev.kind} ${attempt + 1}回目 ${Date.now() - tp}ms ${e?.name}`);
+      last = e;
+    }
+  }
+  throw last;
 }
 const addWorker = async (i) => {
   const type = i < TYPES.length ? TYPES[i] : `extra-${i}`; // 17人目からは名簿外の種類(同じ席を分け合う)
@@ -76,7 +90,7 @@ test('名札の重なり・はみ出し: 作業中1〜24人 × 幅1920・1280・
   assert.ok(page, 'Chrome のページが開けない');
   cdp = await cdpConnect(page.webSocketDebuggerUrl);
   await cdp.send('Page.enable'); await cdp.send('Runtime.enable'); await cdp.send('Network.enable');
-  const evalPage = async (expr) => (await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true })).result.value;
+  const evalPage = async (expr, wait = false) => (await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: wait })).result.value;
 
   await post({ kind: 'session_start', text: '出社しました' });
   await post({ kind: 'prompt', text: '依頼を受けました', title: '架空の依頼', body: '架空の依頼です' });
@@ -100,15 +114,23 @@ test('名札の重なり・はみ出し: 作業中1〜24人 × 幅1920・1280・
     await sleep(3500);
     for (const n of counts) {
       while (started < n) await addWorker(started++);
-      let m = null, last = '', same = 0;
-      for (let k = 0; k < 40; k++) { // 札の数と位置が1.5秒変わらなくなるまで待つ(最大12秒)
-        await sleep(300);
-        m = await evalPage(MEASURE);
-        const sig = JSON.stringify(m.tags.map((x) => [Math.round(x.x), Math.round(x.y)]));
-        same = sig === last ? same + 1 : 0; // 負荷で動きが遅いと、止まって見えるのは一瞬。コメントどおり 1.5 秒(300ms × 5回)続けて同じになるまで待つ
-        if (same >= 5 && (c.mobile || m.tags.length >= Math.min(n, 16))) break;
-        last = sig;
-      }
+      // 札の数と位置が1.5秒(実時間)変わらなくなったらすぐ抜ける(最大20秒)。確認は1回の呼び出しの中で行い、
+      // 混雑で描画が遅くても、往復のたびに待たされない。
+      const t0 = Date.now();
+      const m = await evalPage(`new Promise((resolve) => {
+        const measure = () => ${MEASURE};
+        const need = ${c.mobile ? 0 : 1}; // 同じ担当は札1枚にまとまるので、人数ぶんの枚数は待たない(待つと毎回上限まで使われる)
+        const t0 = Date.now(); let last = '', since = Date.now(), m = null;
+        const tick = () => {
+          m = measure();
+          const sig = JSON.stringify(m.tags.map((x) => [Math.round(x.x), Math.round(x.y)]));
+          if (sig !== last) { last = sig; since = Date.now(); }
+          if ((Date.now() - since >= 1500 && m.tags.length >= need) || Date.now() - t0 > 20000) return resolve(m);
+          setTimeout(tick, 100);
+        };
+        tick();
+      })`, true);
+      if (process.env.TAG_DOM_TRACE) console.error(`[trace] ${c.name} ${n}人 待ち${Date.now() - t0}ms 札${m.tags.length}`);
       if (process.env.TAG_DOM_SHOTS) { // 目で確かめる用の画像(TAG_DOM_SHOTS=出力フォルダ)
         fs.mkdirSync(process.env.TAG_DOM_SHOTS, { recursive: true });
         fs.writeFileSync(path.join(process.env.TAG_DOM_SHOTS, `${c.name}-${n}.png`), Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));

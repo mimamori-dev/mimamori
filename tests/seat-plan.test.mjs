@@ -46,3 +46,13 @@ test('席の割り当て: 全員が作業中で席より多いときは、同じ
   assert.equal([...p.values()].filter(Boolean).length, 7);
   assert.ok(p.get('w0') && !p.get('w9'));
 });
+
+test('席の割り当て: 採点部(score / 採点部)の人は score-N の席へ。学校の見立ての「採点・検定科」は採点部に数えない', () => {
+  const av = [...AV, 'score-1', 'score-2'];
+  const p = planSeats([M('s1', 'idle', '採点部'), M('s2', 'working', 'score'), M('s3', 'idle', '採点部'), M('k1', 'idle', '採点・検定科')], av);
+  assert.equal(p.get('s2'), 'score-1', '作業中の人が先に座る');
+  assert.equal(p.get('s1'), 'score-2');
+  assert.ok(p.get('s3') && !p.get('s3').startsWith('score-'), '採点部があふれた人は、ほかの空き席へ');
+  assert.ok(!String(p.get('k1')).startsWith('score-'), '採点・検定科は採点部の席を使わない');
+  assert.equal(planSeats([M('x1', 'idle', '開発部')], av).get('x1'), 'dev-1', '開発部の割り当ては変わらない');
+});

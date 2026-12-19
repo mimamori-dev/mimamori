@@ -246,3 +246,23 @@ test('CR-6 担当が32人を超えても、階の中の愛称は重ならず数�
   assert.equal(new Set(out).size, out.length);
   assert.ok(out.every((n) => !/[0-9０-９]/.test(n)));
 });
+
+test('採点役(name が scorer- で始まる)は採点部の席へ(SCORE_MAX まで)。開発部・調査部の席は使わず、ほかの種類の割り当ては変わらない', async () => {
+  const { SCORE_MAX } = await import('../lib/roster-from-folder.mjs');
+  const d = mk();
+  try {
+    agent(d, 'tool-a.md', 'name: tool-a\ndescription: 道具A');
+    agent(d, 'tool-z.md', 'name: tool-z\ndescription: 道具Z');
+    const without = rosterFromFolder(d, BASE, { keepNames: true }).members.map((m) => [m.type, m.dept]);
+    for (let i = 0; i < SCORE_MAX; i++) agent(d, `scorer-${i}.md`, `name: scorer-${i}\ndescription: 採点役${i}`);
+    const r = rosterFromFolder(d, BASE, { keepNames: true });
+    assert.deepEqual(r.members.filter((m) => !m.type.startsWith('scorer-')).map((m) => [m.type, m.dept]), without, '採点役が増えても、ほかの種類の席は同じ');
+    assert.deepEqual(r.members.filter((m) => m.type.startsWith('scorer-')).map((m) => m.dept), Array(SCORE_MAX).fill('score'));
+    assert.equal(rosterFromFolder(d, BASE).members.filter((m) => m.dept === '採点部').length, SCORE_MAX, '見立て(it)でも採点部の名前は同じ');
+    // 採点部があふれた分は、ほかの種類と同じ順で開発部→調査部の空きへ
+    for (let i = SCORE_MAX; i < SCORE_MAX + 2; i++) agent(d, `scorer-${i}.md`, `name: scorer-${i}\ndescription: 採点役${i}`);
+    const over = rosterFromFolder(d, BASE, { keepNames: true }).members;
+    assert.equal(over.filter((m) => m.dept === 'score').length, SCORE_MAX);
+    assert.deepEqual(over.filter((m) => m.type.startsWith('scorer-') && m.dept !== 'score').map((m) => m.dept), ['dev', 'dev']);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
