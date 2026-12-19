@@ -41,6 +41,14 @@ const timer = setTimeout(() => {
   setTimeout(() => process.exit(1), 1500);
 }, TOTAL_MS);
 
+// GitHub Actions では、失敗の理由を注釈(annotation)にも出す。ログ本文は未ログインでは読めないが、注釈は公開 API で読めるため、CI の赤の原因を後から確かめられる
+const onGh = process.env.GITHUB_ACTIONS === 'true';
+const reason = (out) => out.split('\n').filter((l) => /^\s*(✖|AssertionError|TypeError|Error|not ok)|ERR_|expected|actual/.test(l)).slice(0, 8).join('\n').slice(0, 1200);
+const annotate = (level, name, out) => {
+  if (!onGh) return;
+  const esc = (v) => v.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+  console.log(`::${level} title=${esc(name).replace(/[:,]/g, '_')}::${esc(reason(out) || '(理由の行なし。出力の末尾) ' + out.slice(-400))}`);
+};
 const flaky = [];
 const failed = [];
 let next = 0;
@@ -51,11 +59,12 @@ async function worker() {
     let r = await runOne(file);
     if (!r.ok && !timedOut) {
       console.log(`--- 失敗: ${name}(1回だけ流し直します)\n${r.out.split('\n').filter((l) => /not ok|✖|Error|failed/i.test(l)).slice(0, 8).join('\n')}`);
+      const first = r.out;
       const r2 = await runOne(file);
-      if (r2.ok) { flaky.push(name); r = r2; } else r = r2;
+      if (r2.ok) { flaky.push(name); annotate('warning', name + '(流し直しで合格)', first); r = r2; } else r = r2;
     }
     if (r.ok) console.log(`ok ${name}`);
-    else { failed.push(name); console.log(`NG ${name}\n${r.out}`); }
+    else { failed.push(name); annotate('error', name, r.out); console.log(`NG ${name}\n${r.out}`); }
   }
 }
 await Promise.all(Array.from({ length: CONCURRENCY }, worker));
