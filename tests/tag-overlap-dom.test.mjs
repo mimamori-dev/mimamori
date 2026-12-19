@@ -54,7 +54,7 @@ async function post(ev) {
       last = e;
     }
   }
-  throw last;
+  throw new Error(`イベント送信 ${ev.kind} が3回とも失敗: ${last?.name} ${last?.message} ${last?.cause?.code ?? ''}`, { cause: last }); // CI の注釈に理由が出るよう、原因を文面に入れる
 }
 const addWorker = async (i) => {
   const type = i < TYPES.length ? TYPES[i] : `extra-${i}`; // 17人目からは名簿外の種類(同じ席を分け合う)
@@ -82,12 +82,13 @@ test('名札の重なり・はみ出し: 作業中1〜24人 × 幅1920・1280・
 
   br = spawn(chrome, ['--headless=new', `--remote-debugging-port=${DBG}`, `--user-data-dir=${path.join(tmp, 'chrome')}`, '--no-first-run', '--no-default-browser-check',
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--enable-unsafe-swiftshader', '--window-size=1920,1080', 'about:blank'], { stdio: 'ignore' });
+  let chromeErr = null; br.on('error', (e) => { chromeErr = e; });
   let page = null;
   for (let i = 0; i < 80 && !page; i++) {
     try { page = (await (await fetch(`http://127.0.0.1:${DBG}/json`)).json()).find((p) => p.type === 'page'); } catch { /* まだ */ }
     if (!page) await sleep(250);
   }
-  assert.ok(page, 'Chrome のページが開けない');
+  assert.ok(page, `Chrome のページが開けない(起動の失敗: ${chromeErr?.code ?? 'なし'}、終了: ${br.exitCode ?? '動作中'})`);
   cdp = await cdpConnect(page.webSocketDebuggerUrl);
   await cdp.send('Page.enable'); await cdp.send('Runtime.enable'); await cdp.send('Network.enable');
   const evalPage = async (expr, wait = false) => (await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: wait })).result.value;

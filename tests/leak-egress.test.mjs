@@ -161,8 +161,10 @@ test('出口の走査(2): 切られたメール・鍵の断片、担当の定義
 
 // 検証の指摘(3回目): 担当の定義ファイル名が役名・持ち主・集計のキーに、成果物のファイル名が標準の表示にそのまま出ていた
 test('出口の走査(3): 担当の定義ファイル名(役名・持ち主・集計キー)・成果物のファイル名・ドライブ一覧・SNS保存', { timeout: 60_000 }, async () => {
-  const root = path.join(dir, 'tree3');
-  fs.mkdirSync(path.join(root, '.claude', 'agents'), { recursive: true });
+  // macOS の一時フォルダ(/var → /private/var)のようにシンボリックリンクの下にあると、/project-root が本物のパスに直して「別のフォルダ」と見なし、名簿を作り直して担当が名簿の名前になる(別名 担当N が出ない)。本物のパスで作り、OS によらず同じ経路を確かめる
+  const root0 = path.join(dir, 'tree3');
+  fs.mkdirSync(path.join(root0, '.claude', 'agents'), { recursive: true });
+  const root = fs.realpathSync(root0);
   fs.mkdirSync(path.join(root, '成果物'), { recursive: true });
   fs.writeFileSync(path.join(root, '成果物', 'hanako-report.md'), 'x');
   fs.writeFileSync(path.join(root, '.claude', 'agents', 'taro-agent.md'), ['---', 'name: taro-agent', 'description: テスト担当。説明', '---', ''].join('\n'));

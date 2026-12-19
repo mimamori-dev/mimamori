@@ -43,7 +43,7 @@ const timer = setTimeout(() => {
 
 // GitHub Actions では、失敗の理由を注釈(annotation)にも出す。ログ本文は未ログインでは読めないが、注釈は公開 API で読めるため、CI の赤の原因を後から確かめられる
 const onGh = process.env.GITHUB_ACTIONS === 'true';
-const reason = (out) => out.split('\n').filter((l) => /^\s*(✖|AssertionError|TypeError|Error|not ok)|ERR_|expected|actual/.test(l)).slice(0, 8).join('\n').slice(0, 1200);
+const reason = (out) => out.split('\n').filter((l) => /^\s*(✖|AssertionError|TypeError|Error|not ok|error:|failureType:|cause:|message:)|ERR_|expected|actual|timed out/.test(l)).slice(0, 8).join('\n').slice(0, 1200);
 const annotate = (level, name, out) => {
   if (!onGh) return;
   const esc = (v) => v.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');

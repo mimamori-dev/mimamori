@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startTestServer, raw } from './helpers.mjs';
-import { createFloorRegistry } from '../lib/floor-registry.mjs';
+import { createFloorRegistry, UNKNOWN_ID } from '../lib/floor-registry.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mimamori-sr1-'));
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -71,10 +71,11 @@ test('floorOfToolPlace・resolveFloor は UNC の場所で fs を呼ばない', 
     for (const u of UNC) {
       const t = reg.floorOfToolPlace(u);
       assert.ok(!t.floor && t.reason, u);
+      // POSIX では \\host\... は相対パス扱いで「フロア不明」に出る(実在の階には当たらず、fs も呼ばない)。Windows では断られる。どちらも実在の階にならなければよい
       const r = reg.resolveFloor({ cwd: u });
-      assert.ok(!r.floor, u);
+      assert.ok(!r.floor || r.floor.info.id === UNKNOWN_ID, u);
       const r2 = reg.resolveFloor({ launchDir: u, cwd: u });
-      assert.ok(!r2.floor, u);
+      assert.ok(!r2.floor || r2.floor.info.id === UNKNOWN_ID, u);
     }
   });
   void registry;
