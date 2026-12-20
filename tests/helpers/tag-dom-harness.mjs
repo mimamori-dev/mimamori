@@ -59,6 +59,17 @@ export const rafThrottleScript = (fps) => `(() => {
   window.__rafThrottled = ${Number(fps)};
 })();`;
 
+// Windows で、Chrome の子孫プロセス(レンダラー・GPU・ユーティリティ)すべての優先度を下げる。
+// os.setPriority は起動した本体にしか効かず、あとから生まれた子プロセスは Chrome 自身の優先度ではなく既定で動く。
+// 2コアの CI で Chrome が CPU を取り合って、サーバーの1回の応答が数秒〜17秒かかった(診断の数字)ので、サーバーを先に走らせる。
+// 失敗しても試験は続ける(速度のための調整で、合否の条件ではない)。Windows 以外では何もしない。
+export const lowerTreePriority = (pid) => {
+  if (process.platform !== 'win32' || !pid) return false;
+  const ps = `$ids=@(${Number(pid)}); $all=Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId; do { $n=@($all | Where-Object { $ids -contains $_.ParentProcessId -and $ids -notcontains $_.ProcessId } | ForEach-Object { $_.ProcessId }); $ids+=$n } while ($n.Count); $cpu=0; foreach ($i in $ids) { try { $pr=Get-Process -Id $i -ErrorAction Stop; $pr.PriorityClass='Idle'; $cpu+=$pr.TotalProcessorTime.TotalSeconds } catch {} }; Write-Output ('procs=' + $ids.Count + ' cpu=' + [int]$cpu + 's')`;
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 15_000, windowsHide: true });
+  return r.status === 0 ? String(r.stdout).trim() : false; // 成功なら「プロセス数と、Chrome 全体がこれまでに使った CPU 秒」(段階ログに残す)
+};
+
 // 担当 i の開始に要るイベント(依頼 → 開始の順)。同じ担当の中は順序を保つ必要がある
 export const workerEvents = (i) => {
   const type = i < TYPES.length ? TYPES[i] : `extra-${i}`; // 17人目からは名簿外の種類(同じ席を分け合う)
@@ -69,8 +80,14 @@ export const workerEvents = (i) => {
 };
 export const workerDoneEvent = (i) => ({ kind: 'subagent_done', text: 'できました', agentId: `a-${i}`, agentType: i < TYPES.length ? TYPES[i] : `extra-${i}` });
 
-// 担当ごとのイベント列を、担当どうしは並列に・同じ担当の中は順に送る。CI の遅い環境で、直列の最大48回の往復が60秒の上限を食うのを避ける
-export const runPerWorker = (groups, send) => Promise.all(groups.map(async (evs) => { for (const ev of evs) await send(ev); }));
+// 担当ごとのイベント列を、同時 limit 人までの担当どうしは並列に・同じ担当の中は順に送る。直列の最大48回の往復が60秒の上限を食うのを避けつつ、
+// 全員(最大24人)を一斉に送ると、CPU を取り合う2コアの CI でサーバーの応答待ちが重なって逆に遅くなった(診断: 7人同時で1回5秒)ので、少数ずつにする。
+export const SEND_CONCURRENCY = Number(process.env.TAG_DOM_SEND_CONCURRENCY ?? 3);
+export const runPerWorker = async (groups, send, limit = SEND_CONCURRENCY) => {
+  let next = 0;
+  const lane = async () => { while (next < groups.length) { const evs = groups[next++]; for (const ev of evs) await send(ev); } };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, groups.length)) }, lane));
+};
 
 // 段階ごとの所要ミリ秒を測る。GITHUB_ACTIONS 上では ::notice を1行出し、赤のときにどこで時間を使ったか注釈で読めるようにする(合否には関わらない)。
 // さらに、各段階の「開始」と「終了」を逐次ファイル(run-all が TAG_DOM_STAGE_LOG に渡す)へ書く。時間切れで子プロセスが殺されても、開始までは残る。
@@ -148,6 +165,7 @@ export async function runTagDom(t, cases, defaultPort) {
     cwd: root, stdio: ['ignore', 'ignore', 'ignore'],
     env: { ...process.env, OFFICE_PORT: String(PORT), OFFICE_PROJECTS_DIR: path.join(tmp, 'p'), OFFICE_DATA_DIR: path.join(tmp, '.data'), OFFICE_NO_BROWSER: '1', OFFICE_REMOTE: '0', OFFICE_APPROVAL_CONFIG: path.join(tmp, 'approval.json'), HOME: tmp, USERPROFILE: tmp },
   });
+  try { if (server.pid) os.setPriority(server.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch { /* 設定できなくても続ける */ } // サーバーを Chrome より先に走らせる
   let br = null, cdp = null;
   t.after(async () => {
     try { cdp?.close(); } catch { /* 終了済み */ }
@@ -211,6 +229,7 @@ export async function runTagDom(t, cases, defaultPort) {
       // Mobile passes by having 0 tags, so keep a fixed wait: polling could pass before a slow render shows tags.
       if (c.mobile) await sleep(3500); else await pageReady();
     });
+    tm.note(`lowerTreePriority ${lowerTreePriority(br.pid)}`); // ページの読み込みで増えた子プロセスにも効かせる
     if (TAG_DOM_RAF_FPS > 0) assert.equal(await evalPage('window.__rafThrottled'), TAG_DOM_RAF_FPS, '描画の間引きが試験ページに効いていない'); // 実ブラウザ側で効いていることの確認
     for (const n of counts) {
       if (started < n) { // 新しい担当ぶんを、担当どうし並列・担当の中は順に送る

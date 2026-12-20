@@ -7,11 +7,13 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { rmSync } from 'node:fs';
+import { runScheduled } from './helpers/schedule.mjs';
 import { STAGE_LOG_ENV, buildAnnotation, readStageTail } from './helpers/stage-log.mjs';
 
 const PER_TEST_MS = 60_000;
 const TOTAL_MS = 20 * 60_000;
 const CONCURRENCY = 2;
+const HEAVY_LIMIT = 1; // 実ブラウザの試験(tag-overlap-dom*)は同時に1つ。Chrome が2つ動くと2コアの CI でサーバーが飢える
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const only = process.argv.slice(2).filter((a) => !a.startsWith('-'));
@@ -55,23 +57,19 @@ const annotate = (level, name, r) => {
 };
 const flaky = [];
 const failed = [];
-let next = 0;
-async function worker() {
-  while (next < files.length && !timedOut) {
-    const file = files[next++];
-    const name = file.split(/[\/]/).pop();
-    let r = await runOne(file);
-    if (!r.ok && !timedOut) {
-      console.log(`--- 失敗: ${name}(1回だけ流し直します)\n${r.out.split('\n').filter((l) => /not ok|✖|Error|failed/i.test(l)).slice(0, 8).join('\n')}`);
-      const first = r;
-      const r2 = await runOne(file);
-      if (r2.ok) { flaky.push(name); annotate('warning', name + '(流し直しで合格)', first); r = r2; } else r = r2;
-    }
-    if (r.ok) console.log(`ok ${name}`);
-    else { failed.push(name); annotate('error', name, r); console.log(`NG ${name}\n${r.out}`); }
+async function runFile(file) {
+  const name = file.split(/[\/]/).pop();
+  let r = await runOne(file);
+  if (!r.ok && !timedOut) {
+    console.log(`--- 失敗: ${name}(1回だけ流し直します)\n${r.out.split('\n').filter((l) => /not ok|✖|Error|failed/i.test(l)).slice(0, 8).join('\n')}`);
+    const first = r;
+    const r2 = await runOne(file);
+    if (r2.ok) { flaky.push(name); annotate('warning', name + '(流し直しで合格)', first); r = r2; } else r = r2;
   }
+  if (r.ok) console.log(`ok ${name}`);
+  else { failed.push(name); annotate('error', name, r); console.log(`NG ${name}\n${r.out}`); }
 }
-await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+await runScheduled(files, runFile, { concurrency: CONCURRENCY, heavyLimit: HEAVY_LIMIT, stop: () => timedOut });
 clearTimeout(timer);
 console.log(`\n結果: ${files.length - failed.length}/${files.length} ファイル合格`);
 if (flaky.length) console.log(`負荷による不安定(流し直しで合格): ${flaky.join(', ')}`);
