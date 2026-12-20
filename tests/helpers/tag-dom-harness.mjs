@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findChrome } from '../../lib/platform.mjs';
 import { rectsOverlap } from '../../public/tag-layout.js';
+import { STAGE_LOG_ENV, appendStage } from './stage-log.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const chrome = findChrome();
@@ -71,16 +72,22 @@ export const workerDoneEvent = (i) => ({ kind: 'subagent_done', text: 'できま
 // 担当ごとのイベント列を、担当どうしは並列に・同じ担当の中は順に送る。CI の遅い環境で、直列の最大48回の往復が60秒の上限を食うのを避ける
 export const runPerWorker = (groups, send) => Promise.all(groups.map(async (evs) => { for (const ev of evs) await send(ev); }));
 
-// 段階ごとの所要ミリ秒を測る。GITHUB_ACTIONS 上では ::notice を1行出し、赤のときにどこで時間を使ったか注釈で読めるようにする(合否には関わらない)
-export function createTimer(label, out = (l) => console.log(l), enabled = process.env.GITHUB_ACTIONS === 'true') {
+// 段階ごとの所要ミリ秒を測る。GITHUB_ACTIONS 上では ::notice を1行出し、赤のときにどこで時間を使ったか注釈で読めるようにする(合否には関わらない)。
+// さらに、各段階の「開始」と「終了」を逐次ファイル(run-all が TAG_DOM_STAGE_LOG に渡す)へ書く。時間切れで子プロセスが殺されても、開始までは残る。
+export function createTimer(label, out = (l) => console.log(l), enabled = process.env.GITHUB_ACTIONS === 'true', file = process.env[STAGE_LOG_ENV]) {
   const acc = new Map();
   const add = (name, ms) => { const a = acc.get(name) ?? { ms: 0, n: 0 }; a.ms += ms; a.n++; acc.set(name, a); };
+  const t00 = Date.now();
+  const note = (msg) => appendStage(file, `+${Date.now() - t00}ms ${label} ${msg}`);
   return {
-    async time(name, fn) { const t = Date.now(); try { return await fn(); } finally { add(name, Date.now() - t); } },
-    timeSync(name, fn) { const t = Date.now(); try { return fn(); } finally { add(name, Date.now() - t); } },
+    note,
+    async time(name, fn) { const t = Date.now(); note(`start ${name}`); try { return await fn(); } finally { const ms = Date.now() - t; add(name, ms); note(`end ${name} ${ms}ms`); } },
+    timeSync(name, fn) { const t = Date.now(); note(`start ${name}`); try { return fn(); } finally { const ms = Date.now() - t; add(name, ms); note(`end ${name} ${ms}ms`); } },
     report() {
+      const line = `${label} ${[...acc].map(([k, v]) => `${k}=${v.ms}ms${v.n > 1 ? `(${v.n})` : ''}`).join(' ')}`;
+      note(`summary ${line}`);
       if (!enabled) return;
-      out(`::notice title=tag-dom timing::${label} ${[...acc].map(([k, v]) => `${k}=${v.ms}ms${v.n > 1 ? `(${v.n})` : ''}`).join(' ')}`);
+      out(`::notice title=tag-dom timing::${line}`);
     },
   };
 }
@@ -111,12 +118,16 @@ export async function runTagDom(t, cases, defaultPort) {
   t.after(() => tm.report()); // 時間切れで強制終了されたときのため、幅の組ごとの終わりにも途中経過を出す
 
   // 混雑した環境(CI の2コアなど)では、Chrome の描画にサーバーが押されて応答が5秒を超えることがある。応答待ちは30秒にし、時間切れのときだけ最大3回送り直す(同じ担当の開始・依頼は何度届いても同じ席になる)
+  const postMs = [];
+  const postStats = () => (postMs.length ? `posts=${postMs.length} max=${Math.max(...postMs)}ms avg=${Math.round(postMs.reduce((x, y) => x + y, 0) / postMs.length)}ms` : 'posts=0');
   async function post(ev) {
     let last;
     for (let attempt = 0; attempt < 3; attempt++) {
       const tp = Date.now();
       try {
+        tm.note(`start post ${ev.kind} ${ev.agentId ?? ev.targetType ?? ''}`.trimEnd());
         const r = await tm.time('post', () => fetch(`http://127.0.0.1:${PORT}/event`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: CWD, ...ev }), signal: AbortSignal.timeout(30_000) }));
+        postMs.push(Date.now() - tp);
         assert.ok(r.ok, `イベント送信 ${ev.kind} ${r.status}`);
         if (process.env.TAG_DOM_TRACE && Date.now() - tp > 1000) console.error(`[trace] post ${ev.kind} ${Date.now() - tp}ms`);
         return;
@@ -172,6 +183,9 @@ export async function runTagDom(t, cases, defaultPort) {
   assert.ok(page, `Chrome のページが開けない(起動の失敗: ${chromeErr?.code ?? 'なし'}、終了: ${br.exitCode ?? '動作中'})`);
   cdp = await tm.time('cdp', async () => { const c = await cdpConnect(page.webSocketDebuggerUrl); await c.send('Page.enable'); await c.send('Runtime.enable'); await c.send('Network.enable'); return c; });
   if (TAG_DOM_RAF_FPS > 0) await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: rafThrottleScript(TAG_DOM_RAF_FPS) }); // 描画の負荷を下げる(0 で無効=比較用)
+  await cdp.send('Performance.enable').catch(() => {});
+  // Chrome(ページ)の CPU 時間(秒)。描画が CPU を食っているかを、段階ログで見る
+  const chromeCpu = async () => { try { const m = (await cdp.send('Performance.getMetrics')).metrics; const g = (n) => Number(m.find((x) => x.name === n)?.value ?? 0).toFixed(1); return `chromeCpu task=${g('TaskDuration')}s script=${g('ScriptDuration')}s layout=${g('LayoutDuration')}s`; } catch { return 'chromeCpu n/a'; } };
   const evalPage = async (expr, wait = false) => (await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: wait })).result.value;
 
   // 読み込み完了と3Dの舞台(#stage)を待つ。固定の3.5秒待ちをやめ、整ったらすぐ進む(上限10秒。その後の測定は従来どおり札の安定を待つ)
@@ -192,6 +206,7 @@ export async function runTagDom(t, cases, defaultPort) {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: c.w, height: c.h, deviceScaleFactor: 1, mobile: c.mobile });
     await cdp.send('Network.setCookie', { name: 'mimamori_view', value: c.view, url: `http://127.0.0.1:${PORT}/` });
     await tm.time('navigate', async () => {
+      if (process.env.TAG_DOM_DIAG_STALL_MS) await sleep(Number(process.env.TAG_DOM_DIAG_STALL_MS)); // 診断の確認用: 意図的に待たせて時間切れを起こす(通常は未設定)
       await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/` });
       // Mobile passes by having 0 tags, so keep a fixed wait: polling could pass before a slow render shows tags.
       if (c.mobile) await sleep(3500); else await pageReady();
@@ -218,6 +233,7 @@ export async function runTagDom(t, cases, defaultPort) {
         };
         tick();
       })`, true));
+      tm.note(`${c.name} ${n}人 ${postStats()} ${await chromeCpu()}`);
       if (process.env.TAG_DOM_TRACE) console.error(`[trace] ${c.name} ${n}人 待ち${Date.now() - t0}ms 札${m.tags.length}`);
       if (process.env.TAG_DOM_SHOTS) { // 目で確かめる用の画像(TAG_DOM_SHOTS=出力フォルダ)
         fs.mkdirSync(process.env.TAG_DOM_SHOTS, { recursive: true });

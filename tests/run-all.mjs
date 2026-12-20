@@ -5,6 +5,9 @@ import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { rmSync } from 'node:fs';
+import { STAGE_LOG_ENV, buildAnnotation, readStageTail } from './helpers/stage-log.mjs';
 
 const PER_TEST_MS = 60_000;
 const TOTAL_MS = 20 * 60_000;
@@ -16,14 +19,17 @@ const files = (only.length ? only : readdirSync(dir).filter((f) => f.endsWith('.
 
 const running = new Set();
 let timedOut = false;
+let runSeq = 0;
 function runOne(file) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, ['--test', `--test-timeout=${PER_TEST_MS}`, `--test-concurrency=1`, file], { stdio: ['ignore', 'pipe', 'pipe'] });
+    // 試験が段階ログを逐次書くファイル。時間切れで子が殺されても、落ちたあとに run-all が末尾を読んで注釈に載せる
+    const stageFile = join(tmpdir(), `mimamori-stage-${process.pid}-${++runSeq}.log`);
+    const child = spawn(process.execPath, ['--test', `--test-timeout=${PER_TEST_MS}`, `--test-concurrency=1`, file], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, [STAGE_LOG_ENV]: stageFile } });
     running.add(child);
     let out = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { out += d; });
-    child.on('exit', (code) => { running.delete(child); resolve({ ok: code === 0, out }); });
+    child.on('exit', (code) => { running.delete(child); const stage = readStageTail(stageFile); try { rmSync(stageFile, { force: true }); } catch { /* 一時ファイル */ } resolve({ ok: code === 0, out, stage }); });
   });
 }
 
@@ -43,11 +49,9 @@ const timer = setTimeout(() => {
 
 // GitHub Actions では、失敗の理由を注釈(annotation)にも出す。ログ本文は未ログインでは読めないが、注釈は公開 API で読めるため、CI の赤の原因を後から確かめられる
 const onGh = process.env.GITHUB_ACTIONS === 'true';
-const reason = (out) => out.split('\n').filter((l) => /^\s*(✖|AssertionError|TypeError|Error|not ok|error:|failureType:|cause:|message:)|ERR_|expected|actual|timed out/.test(l)).slice(0, 8).join('\n').slice(0, 1200);
-const annotate = (level, name, out) => {
+const annotate = (level, name, r) => {
   if (!onGh) return;
-  const esc = (v) => v.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
-  console.log(`::${level} title=${esc(name).replace(/[:,]/g, '_')}::${esc(reason(out) || '(理由の行なし。出力の末尾) ' + out.slice(-400))}`);
+  console.log(buildAnnotation(level, name, r.out, r.stage));
 };
 const flaky = [];
 const failed = [];
@@ -59,12 +63,12 @@ async function worker() {
     let r = await runOne(file);
     if (!r.ok && !timedOut) {
       console.log(`--- 失敗: ${name}(1回だけ流し直します)\n${r.out.split('\n').filter((l) => /not ok|✖|Error|failed/i.test(l)).slice(0, 8).join('\n')}`);
-      const first = r.out;
+      const first = r;
       const r2 = await runOne(file);
       if (r2.ok) { flaky.push(name); annotate('warning', name + '(流し直しで合格)', first); r = r2; } else r = r2;
     }
     if (r.ok) console.log(`ok ${name}`);
-    else { failed.push(name); annotate('error', name, r.out); console.log(`NG ${name}\n${r.out}`); }
+    else { failed.push(name); annotate('error', name, r); console.log(`NG ${name}\n${r.out}`); }
   }
 }
 await Promise.all(Array.from({ length: CONCURRENCY }, worker));

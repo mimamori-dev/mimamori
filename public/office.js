@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { fmtK } from './fmt-tokens.js';
+import { createCalibration, estimateWindow, fmtMan } from './quota-estimate.js';
 import { redactPaths, redactText, clipRedacted, stripPasteMarks } from '/shared/redact.mjs'; // サーバーと同じ伏せ字の実装(二重実装しない)
 import { createArrivalTracker, ARRIVAL_TEXT, counterText, closingText } from './arrival.js';
 import { tagRestText } from './rest-seat.js';
@@ -2149,7 +2150,47 @@ function quotaRow(label, w, kind) {
     sub = `${WD[at.getDay()]}曜${hm}に回復`;
   }
   row.append(head, bar, el('p', 'q-sub', sub));
+  const est = estimateWindow({ win: w, kind: kind === 'five' ? 'five' : 'week', nowMs: Date.now(), calib: calib.get(kind === 'five' ? 'five' : 'week', w) });
+  if (est.ok) {
+    row.append(el('p', 'q-est', est.remainingTokens != null ? `残り 約${fmtMan(est.remainingTokens)}トークン(目安)` : '残りトークン: 計測中(使い進めると出ます)'));
+    const pc = est.pace;
+    let paceText = 'ペース: 計測中';
+    if (pc) {
+      const r = new Date(pc.reachAtMs ?? 0);
+      const when = kind === 'five' ? `${r.getHours()}時${String(r.getMinutes()).padStart(2, '0')}分` : `${WD[r.getDay()]}曜${r.getHours()}時`;
+      paceText = pc.willReach ? `このペースだと${when}に上限に届く見込み` : '戻る日時まで持ちます';
+    }
+    const pe = el('p', 'q-est', paceText);
+    if (pc?.willReach) pe.dataset.warn = '1';
+    row.append(pe);
+    if (kind !== 'five' && est.todayLeftPct != null) row.append(el('p', 'q-est', est.todayLeftPct > 0 ? `今日の残り 約${Math.round(est.todayLeftPct)}%分` : '今日の目安はすでに使い切りました'));
+  }
   return row;
+}
+// 目安の計算に使う、使ったトークンと%の記録(画面を開いてから見えた分。保存して次回に引き継ぐ)
+const CALIB_KEY = 'mimamori.quotaCalib.v1';
+const calib = (() => { try { return createCalibration(JSON.parse(localStorage.getItem(CALIB_KEY) || 'null')); } catch { return createCalibration(null); } })();
+let calibSaved = '';
+function feedCalib(q) {
+  if (!q || !usage?.tokens) return;
+  calib.update('five', q.fiveHour, usage.tokens);
+  calib.update('week', q.sevenDay, usage.tokens);
+  const dump = JSON.stringify(calib.dump());
+  if (dump !== calibSaved) { calibSaved = dump; try { localStorage.setItem(CALIB_KEY, dump); } catch { /* 保存できなくても表示は続ける */ } }
+}
+let howOpen = false;
+const NOTICE_KEY = 'mimamori.quotaNoticeSeen';
+function showQuotaNotice() {
+  try { if (localStorage.getItem(NOTICE_KEY)) return; } catch { return; }
+  if (document.getElementById('quota-notice')) return;
+  const n = el('div', 'quota-notice');
+  n.id = 'quota-notice';
+  n.setAttribute('role', 'status');
+  const b = el('button', 'qn-close', '閉じる');
+  b.type = 'button';
+  b.addEventListener('click', () => { try { localStorage.setItem(NOTICE_KEY, '1'); } catch { /* 同上 */ } n.remove(); });
+  n.append(el('span', 'qn-main', '利用枠の目安を足しました'), b);
+  document.body.append(n);
 }
 // 上の帯(ビル全体)と同じ利用枠を出す。フロアの snapshot は、ほかのフロアで枠が更新されても届かず、帯と数字が食い違っていた
 let barQuota = null;
@@ -2166,7 +2207,15 @@ function renderQuota() {
   if (bothMissing) {
     kids.push(el('p', 'q-none', '取得できません(プランやバージョンにより出ない場合があります)'));
   } else {
+    feedCalib(q);
     kids.push(quotaRow('5時間枠', q.fiveHour, 'five'), quotaRow('週間枠', q.sevenDay, 'week'));
+    kids.push(el('p', 'q-note', '目安です。モデルによって枠の減り方が違うため、ぶれます。複数の階や画面の外の作業は数えないため、少なめに出ます。'));
+    const how = el('details', 'q-how');
+    how.open = howOpen;
+    how.addEventListener('toggle', () => { howOpen = how.open; });
+    how.append(el('summary', '', '計算のしかた'), el('p', '', '残りトークン: 画面を開いてから使った分を、入力1・出力5・書き込み1.25・読み込み0.1の重みで足し、進んだ%で割って、残り%を掛けます。前に読んだ内容の使い回し(読み込み)は枠をほとんど減らさないので、ほぼ数えません。'), el('p', '', 'ペース: 枠の開始から今までの使用%が同じ速さで続くと見て、上限に届く日時を出します。今日の残り: 戻る日時から1日ずつ数え、毎日同じ量(週の7分の1)ずつ使う場合の目安です。'), el('p', '', '詳しくは docs/quota-estimate.md。'));
+    kids.push(how);
+    showQuotaNotice();
     const age = Number.isFinite(q.updatedAt) ? Math.floor((Date.now() - q.updatedAt) / 60000) : 0;
     if (age >= 10) kids.push(el('p', 'q-old', `${age}分前の値`));
   }
@@ -2179,6 +2228,7 @@ function renderUsage() {
   const u = usage;
   const total = u?.tokens?.total;
   $('#st-tokens').textContent = typeof total === 'number' ? fmtK(total) : '—';
+  if (current.quota || barQuota) renderQuota();
   let cost = '—';
   if (typeof u?.usd === 'number') {
     cost = `$${u.usd.toFixed(2)}`;
