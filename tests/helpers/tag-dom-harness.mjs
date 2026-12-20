@@ -58,6 +58,33 @@ export const rafThrottleScript = (fps) => `(() => {
   window.__rafThrottled = ${Number(fps)};
 })();`;
 
+// 担当 i の開始に要るイベント(依頼 → 開始の順)。同じ担当の中は順序を保つ必要がある
+export const workerEvents = (i) => {
+  const type = i < TYPES.length ? TYPES[i] : `extra-${i}`; // 17人目からは名簿外の種類(同じ席を分け合う)
+  return [
+    { kind: 'delegate', text: `${type}に依頼します`, title: `作業${i + 1}`, targetType: type },
+    { kind: 'subagent_start', text: '作業を始めます', agentId: `a-${i}`, agentType: type },
+  ];
+};
+export const workerDoneEvent = (i) => ({ kind: 'subagent_done', text: 'できました', agentId: `a-${i}`, agentType: i < TYPES.length ? TYPES[i] : `extra-${i}` });
+
+// 担当ごとのイベント列を、担当どうしは並列に・同じ担当の中は順に送る。CI の遅い環境で、直列の最大48回の往復が60秒の上限を食うのを避ける
+export const runPerWorker = (groups, send) => Promise.all(groups.map(async (evs) => { for (const ev of evs) await send(ev); }));
+
+// 段階ごとの所要ミリ秒を測る。GITHUB_ACTIONS 上では ::notice を1行出し、赤のときにどこで時間を使ったか注釈で読めるようにする(合否には関わらない)
+export function createTimer(label, out = (l) => console.log(l), enabled = process.env.GITHUB_ACTIONS === 'true') {
+  const acc = new Map();
+  const add = (name, ms) => { const a = acc.get(name) ?? { ms: 0, n: 0 }; a.ms += ms; a.n++; acc.set(name, a); };
+  return {
+    async time(name, fn) { const t = Date.now(); try { return await fn(); } finally { add(name, Date.now() - t); } },
+    timeSync(name, fn) { const t = Date.now(); try { return fn(); } finally { add(name, Date.now() - t); } },
+    report() {
+      if (!enabled) return;
+      out(`::notice title=tag-dom timing::${label} ${[...acc].map(([k, v]) => `${k}=${v.ms}ms${v.n > 1 ? `(${v.n})` : ''}`).join(' ')}`);
+    },
+  };
+}
+
 // Chrome は子プロセスを持つ。Windows では kill() だけだと孤児が残るので、木ごと止める
 function killTree(p) {
   if (!p || p.exitCode !== null) return;
@@ -80,6 +107,8 @@ async function cdpConnect(wsUrl) {
 export async function runTagDom(t, cases, defaultPort) {
   const PORT = Number(process.env.TAG_DOM_PORT ?? defaultPort);
   const DBG = PORT + 1000;
+  const tm = createTimer(`port${PORT}`);
+  t.after(() => tm.report()); // 時間切れで強制終了されたときのため、幅の組ごとの終わりにも途中経過を出す
 
   // 混雑した環境(CI の2コアなど)では、Chrome の描画にサーバーが押されて応答が5秒を超えることがある。応答待ちは30秒にし、時間切れのときだけ最大3回送り直す(同じ担当の開始・依頼は何度届いても同じ席になる)
   async function post(ev) {
@@ -87,7 +116,7 @@ export async function runTagDom(t, cases, defaultPort) {
     for (let attempt = 0; attempt < 3; attempt++) {
       const tp = Date.now();
       try {
-        const r = await fetch(`http://127.0.0.1:${PORT}/event`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: CWD, ...ev }), signal: AbortSignal.timeout(30_000) });
+        const r = await tm.time('post', () => fetch(`http://127.0.0.1:${PORT}/event`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: CWD, ...ev }), signal: AbortSignal.timeout(30_000) }));
         assert.ok(r.ok, `イベント送信 ${ev.kind} ${r.status}`);
         if (process.env.TAG_DOM_TRACE && Date.now() - tp > 1000) console.error(`[trace] post ${ev.kind} ${Date.now() - tp}ms`);
         return;
@@ -99,11 +128,6 @@ export async function runTagDom(t, cases, defaultPort) {
     }
     throw new Error(`イベント送信 ${ev.kind} が3回とも失敗: ${last?.name} ${last?.message} ${last?.cause?.code ?? ''}`, { cause: last }); // CI の注釈に理由が出るよう、原因を文面に入れる
   }
-  const addWorker = async (i) => {
-    const type = i < TYPES.length ? TYPES[i] : `extra-${i}`; // 17人目からは名簿外の種類(同じ席を分け合う)
-    await post({ kind: 'delegate', text: `${type}に依頼します`, title: `作業${i + 1}`, targetType: type });
-    await post({ kind: 'subagent_start', text: '作業を始めます', agentId: `a-${i}`, agentType: type });
-  };
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mimamori-tagdom-'));
   fs.mkdirSync(path.join(tmp, '.data'), { recursive: true });
@@ -121,7 +145,7 @@ export async function runTagDom(t, cases, defaultPort) {
     await sleep(500);
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* OS の掃除に任せる */ }
   });
-  for (let i = 0; i < 80; i++) { try { if ((await fetch(`http://127.0.0.1:${PORT}/projects`)).ok) break; } catch { /* まだ */ } await sleep(250); }
+  await tm.time('server-up', async () => { for (let i = 0; i < 80; i++) { try { if ((await fetch(`http://127.0.0.1:${PORT}/projects`)).ok) break; } catch { /* まだ */ } await sleep(250); } });
 
   // Chrome を起動し、/json/list を 100ms ごとに見て、ページが出た時点ですぐ進む(上限20秒)。出なければ Chrome を畳んで1回だけ起動し直す。
   // 速度に関係する起動引数(拡張・バックグラウンド通信・自動更新・同期・音を切る)で、混雑した環境の起動負荷を減らす。
@@ -140,11 +164,13 @@ export async function runTagDom(t, cases, defaultPort) {
     }
     return null;
   };
-  let page = await launchChrome(1);
-  if (!page) { killTree(br); await sleep(1000); page = await launchChrome(2); }
+  let page = await tm.time('chrome', async () => {
+    let pg = await launchChrome(1);
+    if (!pg) { killTree(br); await sleep(1000); pg = await launchChrome(2); }
+    return pg;
+  });
   assert.ok(page, `Chrome のページが開けない(起動の失敗: ${chromeErr?.code ?? 'なし'}、終了: ${br.exitCode ?? '動作中'})`);
-  cdp = await cdpConnect(page.webSocketDebuggerUrl);
-  await cdp.send('Page.enable'); await cdp.send('Runtime.enable'); await cdp.send('Network.enable');
+  cdp = await tm.time('cdp', async () => { const c = await cdpConnect(page.webSocketDebuggerUrl); await c.send('Page.enable'); await c.send('Runtime.enable'); await c.send('Network.enable'); return c; });
   if (TAG_DOM_RAF_FPS > 0) await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: rafThrottleScript(TAG_DOM_RAF_FPS) }); // 描画の負荷を下げる(0 で無効=比較用)
   const evalPage = async (expr, wait = false) => (await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: wait })).result.value;
 
@@ -165,16 +191,21 @@ export async function runTagDom(t, cases, defaultPort) {
   for (const c of cases) {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: c.w, height: c.h, deviceScaleFactor: 1, mobile: c.mobile });
     await cdp.send('Network.setCookie', { name: 'mimamori_view', value: c.view, url: `http://127.0.0.1:${PORT}/` });
-    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/` });
-    // Mobile passes by having 0 tags, so keep a fixed wait: polling could pass before a slow render shows tags.
-    if (c.mobile) await sleep(3500); else await pageReady();
+    await tm.time('navigate', async () => {
+      await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/` });
+      // Mobile passes by having 0 tags, so keep a fixed wait: polling could pass before a slow render shows tags.
+      if (c.mobile) await sleep(3500); else await pageReady();
+    });
     if (TAG_DOM_RAF_FPS > 0) assert.equal(await evalPage('window.__rafThrottled'), TAG_DOM_RAF_FPS, '描画の間引きが試験ページに効いていない'); // 実ブラウザ側で効いていることの確認
     for (const n of counts) {
-      while (started < n) await addWorker(started++);
+      if (started < n) { // 新しい担当ぶんを、担当どうし並列・担当の中は順に送る
+        const from = started; started = n;
+        await tm.time('send', () => runPerWorker(Array.from({ length: n - from }, (_, k) => workerEvents(from + k)), post));
+      }
       // 札の数と位置が1.5秒(実時間)変わらなくなったらすぐ抜ける(最大20秒)。確認は1回の呼び出しの中で行い、
       // 混雑で描画が遅くても、往復のたびに待たされない。
       const t0 = Date.now();
-      const m = await evalPage(`new Promise((resolve) => {
+      const m = await tm.time('stable', () => evalPage(`new Promise((resolve) => {
         const measure = () => ${MEASURE};
         const need = ${c.mobile ? 0 : 1}; // 同じ担当は札1枚にまとまるので、人数ぶんの枚数は待たない(待つと毎回上限まで使われる)
         const t0 = Date.now(); let last = '', since = Date.now(), m = null;
@@ -186,11 +217,11 @@ export async function runTagDom(t, cases, defaultPort) {
           setTimeout(tick, 100);
         };
         tick();
-      })`, true);
+      })`, true));
       if (process.env.TAG_DOM_TRACE) console.error(`[trace] ${c.name} ${n}人 待ち${Date.now() - t0}ms 札${m.tags.length}`);
       if (process.env.TAG_DOM_SHOTS) { // 目で確かめる用の画像(TAG_DOM_SHOTS=出力フォルダ)
         fs.mkdirSync(process.env.TAG_DOM_SHOTS, { recursive: true });
-        fs.writeFileSync(path.join(process.env.TAG_DOM_SHOTS, `${c.name}-${n}.png`), Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+        fs.writeFileSync(path.join(process.env.TAG_DOM_SHOTS, `${c.name}-${n}.png`), Buffer.from((await tm.time('shot', () => cdp.send('Page.captureScreenshot', { format: 'png' }))).data, 'base64'));
       }
       if (c.mobile) { if (m.tags.length) failures.push(`${c.name} ${n}人: 3Dが出ない幅なのに名札が ${m.tags.length} 枚`); continue; }
       const bd = { x: 0, y: 0, w: m.W, h: m.H };
@@ -200,8 +231,9 @@ export async function runTagDom(t, cases, defaultPort) {
       });
       if (!m.tags.length) failures.push(`${c.name} ${n}人: 名札が1枚も出ていない(測れていない)`);
     }
-    for (let i = 0; i < started; i++) await post({ kind: 'subagent_done', text: 'できました', agentId: `a-${i}`, agentType: i < TYPES.length ? TYPES[i] : `extra-${i}` });
+    await tm.time('send', () => runPerWorker(Array.from({ length: started }, (_, i) => [workerDoneEvent(i)]), post));
     started = 0;
+    tm.report();
     if (c !== cases[cases.length - 1]) await sleep(1500);
   }
   assert.deepEqual(failures, []);
