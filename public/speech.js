@@ -98,15 +98,28 @@ if (sw) {
     try { window.speechSynthesis?.cancel(); } catch { /* 無視 */ }
   }
 
-  // 合成だけ(再生はしない)。失敗は null
+  // 合成だけ(再生はしない)。失敗は null。待つ上限に来たら、応答が遅れて届いても使わない(切り替えたあとに声が重ならないよう、ここで確実に打ち切る)
   async function fetchVv(text, spk = speaker) {
     const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), TTS_WAIT_MS);
+    let giveUp = () => {};
+    const timedOut = new Promise((res) => { giveUp = () => res(null); });
+    const timer = setTimeout(() => { try { ac.abort(); } catch { /* 無視 */ } giveUp(); }, TTS_WAIT_MS);
     try {
-      const r = await fetch('/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, speaker: spk }), signal: ac.signal });
-      if (!r.ok) return null;
-      return await r.blob();
+      return await Promise.race([
+        (async () => {
+          const r = await fetch('/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, speaker: spk }), signal: ac.signal });
+          return r.ok ? await r.blob() : null;
+        })(),
+        timedOut,
+      ]);
     } catch { return null; } finally { clearTimeout(timer); }
+  }
+  // ページを開いた最初の1回は VOICEVOX の声づくりが遅いので、短い文を1回だけ先に作っておく(鳴らさない・捨てる)。ONのときだけ
+  let warmed = false;
+  function warmUp() {
+    if (warmed || !on || isRemote) return;
+    warmed = true;
+    void fetchVv('あ', speaker);
   }
 
   // 再生中に次の1文を先に合成しておく(1文9〜11秒かかるので、文の間の間延びを減らす)
@@ -138,15 +151,19 @@ if (sw) {
     return hit ?? fetchVv(it.text, spk);
   }
 
+  const stopAudio = () => { try { if (audio) { audio.pause(); audio.removeAttribute('src'); } } catch { /* 無視 */ } };
+
+  // 1つの発言は1つの声だけ。it.fellBack = ブラウザの声に切り替えた発言(遅れて届いた VOICEVOX の声は捨てる)
   async function viaVoicevox(it, my) {
     if (it.seat) await ensurePool();
     const spk = speakerOf(it);
     const blob = await takeVv(it);
     if (!blob) return false;
-    if (my !== epoch) return true;
+    if (my !== epoch || it.fellBack) return true;
     prefetchNext();
     const url = URL.createObjectURL(blob);
     try {
+      try { window.speechSynthesis?.cancel(); } catch { /* 無視 */ } // VOICEVOX が出始めるので、ブラウザの声は止める
       await new Promise((resolve, reject) => {
         const a = new Audio(url);
         audio = a;
@@ -159,7 +176,7 @@ if (sw) {
       if (fallbackNote) fallbackNote.hidden = true;
       refreshUi();
       return true;
-    } catch { return false; } finally { URL.revokeObjectURL(url); }
+    } catch { stopAudio(); return false; } finally { URL.revokeObjectURL(url); } // 途中で壊れたら先に止めてから、ブラウザの声で読み直す
   }
 
   // ---- ブラウザの声(PC の中の日本語の声だけ。選んだ声が無ければ黙って替えず、設定の欄に出す) ----
@@ -226,6 +243,7 @@ if (sw) {
       const r = paintBrowserVoices();
       if (!r.voice) return false; // PC の中の日本語の声が無いときは読まない(ネットワーク型の声は文が外へ送られうる)
       if (my !== epoch) return true;
+      stopAudio(); // ブラウザの声が鳴るときは VOICEVOX の再生を残さない
       return await new Promise((resolve) => {
         const u = new SpeechSynthesisUtterance(text);
         u.lang = r.voice.lang || 'ja-JP';
@@ -255,6 +273,7 @@ if (sw) {
           usedVv = false;
           if (fallbackNote && !isRemote) fallbackNote.hidden = false; // 黙って声が変わらないよう、標準の声に落ちたことを出す
           refreshUi();
+          it.fellBack = true;
           await viaBrowser(it.text, my);
         }
       }
@@ -273,6 +292,7 @@ if (sw) {
     const wasOwn = olRow ? ownNow() : false;
     snap = s;
     isRemote = s?.inbox?.canSend === false;
+    warmUp();
     if (olRow && wasOwn !== ownNow()) { olRow.hidden = !ownNow(); olBox.checked = onlineOn(); paintBrowserVoices(); } // 表示の種類が変わったら欄と声の一覧を直す
     if (!isRemote && vvSw && vvSw.hidden) { vvSw.hidden = false; vvRefresh(); } // PC の画面だけ。最初の1回、いまの状態を見る
     const list = Array.isArray(s?.talk) ? s.talk : [];

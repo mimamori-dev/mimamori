@@ -40,6 +40,24 @@ export const CASES = {
   MOBILE390: { name: 'スマホ390', w: 390, h: 844, view: 'own', mobile: true },
 };
 
+// 試験ページだけで requestAnimationFrame を間引く(本物の画面・公開の画面には入れない。CDP で試験用の Chrome にだけ注入する)。
+// 2コアの CI ではソフトウェア3D描画の毎フレームが CPU を食い切り、サーバーの応答が遅れる。名札の位置の安定判定は1.5秒なので、数フレーム/秒で十分。
+export const TAG_DOM_RAF_FPS = Number(process.env.TAG_DOM_RAF_FPS ?? 10);
+export const rafThrottleScript = (fps) => `(() => {
+  const gap = 1000 / ${Number(fps)};
+  const realRaf = window.requestAnimationFrame.bind(window), realCancel = window.cancelAnimationFrame.bind(window);
+  let last = -1e9, seq = 0; const pend = new Map();
+  window.requestAnimationFrame = (fn) => {
+    const id = ++seq;
+    const run = () => { pend.set(id, { h: realRaf((ts) => { pend.delete(id); last = performance.now(); fn(ts); }) }); };
+    const wait = last + gap - performance.now();
+    if (wait > 0) pend.set(id, { tm: setTimeout(run, wait) }); else run();
+    return id;
+  };
+  window.cancelAnimationFrame = (id) => { const p = pend.get(id); if (!p) return; pend.delete(id); if (p.tm) clearTimeout(p.tm); if (p.h) realCancel(p.h); };
+  window.__rafThrottled = ${Number(fps)};
+})();`;
+
 // Chrome は子プロセスを持つ。Windows では kill() だけだと孤児が残るので、木ごと止める
 function killTree(p) {
   if (!p || p.exitCode !== null) return;
@@ -127,6 +145,7 @@ export async function runTagDom(t, cases, defaultPort) {
   assert.ok(page, `Chrome のページが開けない(起動の失敗: ${chromeErr?.code ?? 'なし'}、終了: ${br.exitCode ?? '動作中'})`);
   cdp = await cdpConnect(page.webSocketDebuggerUrl);
   await cdp.send('Page.enable'); await cdp.send('Runtime.enable'); await cdp.send('Network.enable');
+  if (TAG_DOM_RAF_FPS > 0) await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: rafThrottleScript(TAG_DOM_RAF_FPS) }); // 描画の負荷を下げる(0 で無効=比較用)
   const evalPage = async (expr, wait = false) => (await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: wait })).result.value;
 
   // 読み込み完了と3Dの舞台(#stage)を待つ。固定の3.5秒待ちをやめ、整ったらすぐ進む(上限10秒。その後の測定は従来どおり札の安定を待つ)
@@ -149,6 +168,7 @@ export async function runTagDom(t, cases, defaultPort) {
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/` });
     // Mobile passes by having 0 tags, so keep a fixed wait: polling could pass before a slow render shows tags.
     if (c.mobile) await sleep(3500); else await pageReady();
+    if (TAG_DOM_RAF_FPS > 0) assert.equal(await evalPage('window.__rafThrottled'), TAG_DOM_RAF_FPS, '描画の間引きが試験ページに効いていない'); // 実ブラウザ側で効いていることの確認
     for (const n of counts) {
       while (started < n) await addWorker(started++);
       // 札の数と位置が1.5秒(実時間)変わらなくなったらすぐ抜ける(最大20秒)。確認は1回の呼び出しの中で行い、

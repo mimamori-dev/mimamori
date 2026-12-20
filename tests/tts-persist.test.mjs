@@ -41,7 +41,8 @@ function browser() {
   const fetched = [];
   globalThis.localStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => { store.set(k, String(v)); }, removeItem: (k) => { store.delete(k); } };
   globalThis.location = { search: '' };
-  globalThis.fetch = async (u) => { fetched.push(String(u)); return { ok: false, status: 500, json: async () => ({}), blob: async () => null }; };
+  globalThis.fetch = async (u, init) => { fetched.push(String(u) + (String(init?.body ?? '').includes('"text":"あ"') ? '#warm' : '')); // 開いた直後の先の声づくり(UX-4)は、読み上げの数に入れない
+  return { ok: false, status: 500, json: async () => ({}), blob: async () => null }; };
   return { store, fetched };
 }
 // 画面を開く(ページの読み込み1回=1つ)。hasBeenActive=ページ内で操作があったか。autoplay=ブラウザが自動再生を許すか
@@ -66,7 +67,7 @@ function enterFloor(page) {
 const snap = (...texts) => new CustomEvent('mimamori:snapshot', { detail: { inbox: { canSend: true }, talk: texts.map((t, i) => ({ ts: 100 + i, who: '部長', text: t })), members: [] } });
 const sendSnap = (page, ...texts) => page.win.dispatchEvent(snap(...texts));
 const tick = () => new Promise((r) => setTimeout(r, 20));
-const ttsCalls = (b) => b.fetched.filter((u) => u.includes('/tts')).length;
+const ttsCalls = (b) => b.fetched.filter((u) => u.includes('/tts') && !u.endsWith('#warm')).length;
 
 test('UX-1: フロアを変えても読み上げのオンが残る(ビル全体で1つの設定)', async () => {
   const b = browser();
