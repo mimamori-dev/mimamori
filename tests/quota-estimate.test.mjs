@@ -116,7 +116,7 @@ test('今日の残り: 設定が無ければ出ない。設定でオンにする
 test('今日の残り: office.js は設定の判定を通してだけ出し、残りトークン・持つかの行は設定に左右されない', async () => {
   const fs = await import('node:fs');
   const js = fs.readFileSync(new URL('../public/office.js', import.meta.url), 'utf8');
-  assert.ok(js.includes('todayLeftLine(est, todayLeftEnabled())'));
+  assert.ok(js.includes('todayLeftLine(est, todayLeftEnabled(globalThis.localStorage, serverTodayLeft))'));
   assert.ok(!js.includes('est.todayLeftPct'), '設定を通さず直接出していない');
   assert.ok(js.includes('残りトークン: 計測中') && js.includes('戻る日時まで持ちます'));
 });

@@ -1328,6 +1328,7 @@ function applyBossColor(members) {
 
 function applySnapshot(snap, fresh) {
   if (!snap) return;
+  serverTodayLeft = snap.showTodayLeft === true; // 起動設定の既定。このブラウザの設定があればそちらが優先
   if (fresh) seen.clear();
   applyBossColor(snap.members);
   mapSeats(snap.members ?? []);
@@ -2119,6 +2120,8 @@ function renderAnswers() {
 }
 setInterval(() => { if (current.answers) renderAnswers(); }, 1000);
 
+// サーバーの起動設定(OFFICE_SHOW_TODAY_LEFT)による「今日の残り」の既定。snapshot の真偽値だけを受ける
+let serverTodayLeft = false;
 // ---------- 利用枠(snapshot.quota。無い・欠けは「取得できません」。数字は推測しない) ----------
 const WD = ['日', '月', '火', '水', '木', '金', '土'];
 const okWin = (w) => w && Number.isFinite(w.pct) && Number.isFinite(w.resetsAt);
@@ -2164,7 +2167,7 @@ function quotaRow(label, w, kind) {
     const pe = el('p', 'q-est', paceText);
     if (pc?.willReach) pe.dataset.warn = '1';
     row.append(pe);
-    const tl = todayLeftLine(est, todayLeftEnabled());
+    const tl = todayLeftLine(est, todayLeftEnabled(globalThis.localStorage, serverTodayLeft));
     if (tl) row.append(el('p', 'q-est', tl));
   }
   return row;
@@ -3143,12 +3146,13 @@ $('#ex-pk-ok').addEventListener('click', async () => {
 (() => {
   const btn = document.getElementById('today-left-sw');
   if (!btn) return;
-  const paint = () => { const on = todayLeftEnabled(); btn.setAttribute('aria-checked', String(on)); btn.classList.toggle('on', on); btn.querySelector('b').textContent = on ? 'ON' : 'OFF'; };
+  const paint = () => { const on = todayLeftEnabled(globalThis.localStorage, serverTodayLeft); btn.setAttribute('aria-checked', String(on)); btn.classList.toggle('on', on); btn.querySelector('b').textContent = on ? 'ON' : 'OFF'; };
   btn.addEventListener('click', () => {
-    try { localStorage.setItem(TODAY_LEFT_KEY, todayLeftEnabled() ? '0' : '1'); } catch { /* 保存できなければ切り替わらない */ }
+    try { localStorage.setItem(TODAY_LEFT_KEY, todayLeftEnabled(globalThis.localStorage, serverTodayLeft) ? '0' : '1'); } catch { /* 保存できなければ切り替わらない */ }
     paint();
     renderQuota();
   });
+  window.addEventListener('mimamori:snapshot', paint); // 起動設定の既定は最初の snapshot で届くので、届いたら表示を合わせる
   paint();
 })();
 

@@ -144,8 +144,15 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
     if (s !== sig) { sig = s; build(a, canAct, sorted.length - 1); }
     tick();
     if (appeared && mobileMq.matches && window.scrollY < 30) { // スマホは3Dの下に出るので、見落とさないよう帯の見える位置まで送る(office.js の確認カードと同じ)
-      requestAnimationFrame(() => { const st = document.getElementById('stage'); const top = box.getBoundingClientRect().top + window.scrollY - (st ? st.offsetHeight : 0) - 8; if (top > 0 && window.scrollY < 30) window.scrollTo({ top, behavior: 'auto' }); });
+      requestAnimationFrame(() => { const st = document.getElementById('stage'); const top = box.getBoundingClientRect().top + window.scrollY - coveredTop(st) - 8; if (top > 0 && window.scrollY < 30) window.scrollTo({ top, behavior: 'auto' }); });
     }
+  }
+
+  // 画面の上で固定の物が覆っている高さ: 上の帯(と吹き出し)の下端と、その下に貼りつく3Dの舞台の下端のうち大きいほう。カードの上端をこの下に出す
+  function coveredTop(st) {
+    const bottom = (id) => { const e = document.getElementById(id); return e ? Math.max(0, e.getBoundingClientRect().bottom) : 0; };
+    const bar = bottom('building-bar');
+    return Math.max(bar + (st ? st.offsetHeight : 0), bottom('quota-notice'));
   }
 
   function tick() {

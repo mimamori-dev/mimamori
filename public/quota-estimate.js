@@ -74,8 +74,14 @@ export function estimateWindow({ win, kind, nowMs, calib }) {
 
 // 「今日の残り」は設定でオンにしたときだけ出す(既定はオフ)。保存先はこのブラウザの localStorage
 export const TODAY_LEFT_KEY = 'mimamori.showTodayLeft';
-export function todayLeftEnabled(storage = globalThis.localStorage) {
-  try { return storage?.getItem(TODAY_LEFT_KEY) === '1'; } catch { return false; }
+// このブラウザの設定('1' オン・'0' オフ)が優先。設定が無い・読めないときは、サーバーの起動設定(serverDefault)に従う
+export function todayLeftEnabled(storage = globalThis.localStorage, serverDefault = false) {
+  try {
+    const v = storage?.getItem(TODAY_LEFT_KEY);
+    if (v === '1') return true;
+    if (v === '0') return false;
+  } catch { /* 読めなければ既定に従う */ }
+  return serverDefault === true;
 }
 /** @returns {string|null} 出す文。オフ・週間枠以外・計算できないときは null */
 export function todayLeftLine(est, enabled) {

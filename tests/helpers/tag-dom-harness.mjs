@@ -208,11 +208,17 @@ export async function runTagDom(t, cases, defaultPort) {
       '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--metrics-recording-only', '--mute-audio', '--disable-default-apps', '--disable-breakpad',
       '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--enable-unsafe-swiftshader', '--window-size=1920,1080', 'about:blank'], { stdio: 'ignore' });
     br.on('error', (e) => { chromeErr = e; });
-    // 2コアの CI では、Chrome の3D描画(ソフトウェア描画)が CPU を食い切ってサーバーの応答が数十秒遅れる。子プロセスは優先度を引き継ぐので、起動直後に下げてサーバーと試験を先に走らせる
-    try { if (br.pid) os.setPriority(br.pid, os.constants.priority.PRIORITY_LOW); } catch { /* 設定できなくても続ける */ }
     const t0 = Date.now();
     while (Date.now() - t0 < 20_000 && br.exitCode === null) {
-      try { const pg = (await (await fetch(`http://127.0.0.1:${DBG}/json/list`, { signal: AbortSignal.timeout(3000) })).json()).find((p) => p.type === 'page' && p.webSocketDebuggerUrl); if (pg) return pg; } catch { /* まだ */ }
+      try {
+        const pg = (await (await fetch(`http://127.0.0.1:${DBG}/json/list`, { signal: AbortSignal.timeout(3000) })).json()).find((p) => p.type === 'page' && p.webSocketDebuggerUrl);
+        if (pg) {
+          // 2コアの CI では、Chrome の3D描画(ソフトウェア描画)が CPU を食い切ってサーバーの応答が数十秒遅れる。ページが出たら下げ(子プロセスは優先度を引き継ぐ)、サーバーと試験を先に走らせる。
+          // 起動中から最低優先度にすると、ほかの処理で CPU が埋まった PC では Chrome が起動待ちの20秒内にページを出せない
+          try { if (br.pid) os.setPriority(br.pid, os.constants.priority.PRIORITY_LOW); } catch { /* 設定できなくても続ける */ }
+          return pg;
+        }
+      } catch { /* まだ */ }
       await sleep(100);
     }
     return null;
