@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startTestServer, raw as rawStd, openSse as openSseStd, OWN } from './helpers.mjs';
+import { createFakeTimers } from './fake-clock.mjs';
 // 中身(本文・名前)の動きを確かめるテストは「自分用の表示」で読む。標準の表示(許可リスト)は allowlist-view.test.mjs と leak-* で確かめる
 const openSse = (s, o = {}) => openSseStd(s, { ...o, headers: { ...OWN, ...(o.headers ?? {}) } });
 const raw = (port, p, o = {}) => rawStd(port, p, { ...o, headers: { ...OWN, ...(o.headers ?? {}) } });
@@ -29,8 +30,10 @@ const newFile = () => path.join(base, `q${n++}`, 'data', 'sns-queue.json');
 
 async function withServer(fn, opts = {}) {
   const snsFile = opts.snsFile ?? newFile();
-  const s = await startTestServer({ port: 0, allowedRoot: base, treeRoot: root, deliverableGraceMs: 100, openMinIntervalMs: 0, opener: async () => true, snsFile, ...opts });
-  try { await fn(s, snsFile); } finally { await s.close(); }
+  // 猶予の待ちは偽の時計で進める(実時間の sleep は負荷で猶予を超えて 409/204 が入れ替わるため使わない)
+  const clock = createFakeTimers();
+  const s = await startTestServer({ port: 0, allowedRoot: base, treeRoot: root, deliverableGraceMs: 100, openMinIntervalMs: 0, opener: async () => true, snsFile, now: clock.now, timers: clock.timers, ...opts });
+  try { await fn(s, snsFile, clock); } finally { await s.close(); }
 }
 const post = (s, p, body) => raw(s.port, p, { method: 'POST', headers: J, body: JSON.stringify(body) });
 const reg = (s, rel, o = {}) => post(s, '/deliverable', { title: 'SNS素材', path: path.join(root, rel), ...o });
@@ -75,7 +78,7 @@ test('パス検証はSNS用でも同じ: プロジェクトの外・.env系・�
 });
 
 test('状態切替: 投稿済みにする → 日時が付く、未投稿に戻す → 消える。承認とは独立。SNS用でないものは 409、存在しない id は 404', async () => {
-  await withServer(async (s) => {
+  await withServer(async (s, _f, clock) => {
     const id = JSON.parse((await reg(s, 'SNS/成果物/画像.png', { sns: true })).text).id;
     const plain = JSON.parse((await reg(s, 'SNS/成果物/動画.mp4')).text).id;
     assert.equal((await post(s, '/deliverable-posted', { id })).status, 204);
@@ -85,7 +88,7 @@ test('状態切替: 投稿済みにする → 日時が付く、未投稿に戻�
     assert.equal(d.status, 'new'); // 承認の状態は変わらない
     // 承認フローも従来どおり動く
     assert.equal((await post(s, '/deliverable-approve', { id })).status, 200);
-    await new Promise((r) => setTimeout(r, 250));
+    clock.advance(250);
     d = (await snapOf(s)).deliverables.find((x) => x.id === id);
     assert.equal(d.status, 'approved');
     assert.equal(d.posted, true);
@@ -131,14 +134,13 @@ test('永続化: 再起動しても SNS用だけが残り、投稿済み・投�
 
 test('永続化: 差し戻し・承認が保存ファイルに残り、再起動後も戻る。猶予中は保存せず、消すと保存から消える', async () => {
   const snsFile = newFile();
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let rej, apr, pend, mid;
-  await withServer(async (s) => {
+  await withServer(async (s, _f, clock) => {
     const idOf = async () => JSON.parse((await reg(s, 'SNS/成果物/画像.png', { sns: true })).text).id;
     rej = await idOf(); apr = await idOf(); pend = await idOf(); mid = await idOf();
     await post(s, '/deliverable-reject', { id: rej });
     await post(s, '/deliverable-approve', { id: apr });
-    await sleep(250);
+    clock.advance(250);
     await post(s, '/deliverable-reject', { id: mid }); // 猶予中のまま閉じる
     const during = JSON.parse(fs.readFileSync(snsFile, 'utf8')).projects.demo.find((x) => x.id === mid);
     assert.equal(during.status, null);
@@ -147,14 +149,14 @@ test('永続化: 差し戻し・承認が保存ファイルに残り、再起動
   assert.equal(saved[rej], 'rejected');
   assert.equal(saved[apr], 'approved');
   assert.equal(saved[pend], null);
-  await withServer(async (s) => {
+  await withServer(async (s, _f, clock) => {
     const st = Object.fromEntries((await snapOf(s)).deliverables.map((x) => [x.id, x.status]));
     assert.equal(st[rej], 'rejected');
     assert.equal(st[apr], 'approved');
     assert.equal(st[pend], 'new');
     // 差し戻し済みを消すと保存からも消える
     assert.equal((await post(s, '/deliverable-dismiss', { id: rej })).status, 204);
-    await sleep(250);
+    clock.advance(250);
   }, { snsFile });
   assert.ok(!JSON.parse(fs.readFileSync(snsFile, 'utf8')).projects.demo.some((x) => x.id === rej));
 });
@@ -230,9 +232,8 @@ test('遠隔(スマホ): 投稿済み操作は 403、snapshot は件数だけで
 });
 
 test('消す: new は通常のみ・SNS用の未投稿は 409。差し戻し済みは通常もSNS用も消せ、承認済み・猶予中は 409。SNS用を消すと sns-queue.json からも消える。遠隔は 403', async () => {
-  await withServer(async (s, snsFile) => {
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    const idOf = async (o) => JSON.parse((await reg(s, 'SNS/成果物/画像.png', o)).text).id;
+  await withServer(async (s, snsFile, clock) => {
+      const idOf = async (o) => JSON.parse((await reg(s, 'SNS/成果物/画像.png', o)).text).id;
     const st = async (id) => (await snapOf(s)).deliverables.find((x) => x.id === id)?.status;
     const sns1 = await idOf({ sns: true }); // 差し戻す
     const sns2 = await idOf({ sns: true }); // 承認する
@@ -244,7 +245,7 @@ test('消す: new は通常のみ・SNS用の未投稿は 409。差し戻し済�
     await post(s, '/deliverable-approve', { id: sns2 });
     await post(s, '/deliverable-reject', { id: pl1 });
     assert.equal((await post(s, '/deliverable-dismiss', { id: sns1 })).status, 409); // 猶予中
-    await sleep(250);
+    clock.advance(250);
     assert.deepEqual([await st(sns1), await st(sns2), await st(pl1)], ['rejected', 'approved', 'rejected']);
     assert.equal((await snapOf(s)).snsCounts.pending, 2); // 差し戻し済みは未投稿に数えない
     assert.equal((await post(s, '/deliverable-dismiss', { id: sns2 })).status, 409); // 承認済み
@@ -252,7 +253,7 @@ test('消す: new は通常のみ・SNS用の未投稿は 409。差し戻し済�
     assert.equal((await post(s, '/deliverable-dismiss', { id: sns1 })).status, 204);
     assert.equal((await post(s, '/deliverable-dismiss', { id: pl1 })).status, 204);
     assert.equal((await post(s, '/deliverable-dismiss', { id: pl2 })).status, 204);
-    await sleep(250);
+    clock.advance(250);
     const ids = (await snapOf(s)).deliverables.map((x) => x.id);
     assert.deepEqual(ids.sort(), [sns2, sns3].sort());
     assert.deepEqual(JSON.parse(fs.readFileSync(snsFile, 'utf8')).projects.demo.map((x) => x.id).sort(), [sns2, sns3].sort());
@@ -260,14 +261,13 @@ test('消す: new は通常のみ・SNS用の未投稿は 409。差し戻し済�
 });
 
 test('消す: 差し戻し済みの「消す」は猶予中に取り消すと差し戻し済みに戻る。遠隔は 403', async () => {
-  await withServer(async (s) => {
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    const id = JSON.parse((await reg(s, 'SNS/成果物/画像.png', { sns: true })).text).id;
+  await withServer(async (s, _f, clock) => {
+      const id = JSON.parse((await reg(s, 'SNS/成果物/画像.png', { sns: true })).text).id;
     await post(s, '/deliverable-reject', { id });
-    await sleep(250);
+    clock.advance(250);
     assert.equal((await post(s, '/deliverable-dismiss', { id })).status, 204);
     assert.equal((await post(s, '/deliverable-undo', { id })).status, 204);
-    await sleep(250);
+    clock.advance(250);
     assert.equal((await snapOf(s)).deliverables.find((x) => x.id === id).status, 'rejected');
     assert.equal(await s.enableRemote({ host: '127.0.0.1', token: TOKEN, port: 0 }), true);
     const r = await raw(s.remotePort(), '/deliverable-dismiss', { method: 'POST', headers: { ...J, Cookie: `office_key=${TOKEN}` }, body: JSON.stringify({ id }) });

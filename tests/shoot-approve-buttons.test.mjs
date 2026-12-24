@@ -32,3 +32,17 @@ test('NT-12: 成果物の欄は撮影モード(Cookie std)で件数だけにす�
   const p = fs.readFileSync(new URL('../public/panels.js', import.meta.url), 'utf8');
   assert.match(p, /mimamori_view=std'\)\) \{/);
 });
+
+// CR2-9: 標準・撮影表示の card・confirm の段は、承認する側のボタンは無く「取り消す」だけを1つ出す(grace の「取り消す」と同じ approve-cancel)
+test('CR2-9: 自分用でない表示の card・confirm の段に「取り消す」だけがある', () => {
+  const i = src.indexOf('if (!ownView()');
+  const branch = src.slice(i, src.indexOf('} else if', i));
+  assert.match(branch, /step === 'card' \|\| step === 'confirm'/, 'card・confirm の段だけ');
+  assert.match(branch, /cancelBtn\(\)/, '取り消すボタンを出す');
+  assert.ok(!/approve-step|approve-confirm|mk\(/.test(branch), '承認する側の操作は分岐に無い');
+  const f = src.slice(src.indexOf('function cancelBtn'));
+  const def = f.slice(0, f.indexOf('\n'));
+  assert.match(def, /'取り消す'/);
+  assert.match(def, /approve-cancel/);
+  assert.ok(!/拒否|承認へ進む|実行を許可/.test(def), '承認系の文言が無い');
+});

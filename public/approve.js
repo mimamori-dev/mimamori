@@ -98,6 +98,8 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
     if (!ownView() && step !== 'grace' && step !== 'approved') {
       // 撮影モード・標準の表示では、許可を与える側(承認・拒否)の操作ボタンを描かない(NT-12・SH-11。画面共有での押し間違いを防ぐ)。取り消す側(grace・approved)は残す
       box.append(el('p', 'ap-pc', OWN_HINT));
+      // 依頼そのものを取り消すボタンだけは出す(grace の「取り消す」と同じ経路。承認する側は出さない)
+      if (step === 'card' || step === 'confirm') { bar.append(cancelBtn()); box.append(bar); }
       return;
     } else if (step === 'card' || step === 'mismatch') {
       bar.append(mk('deny', '拒否', () => post('/approve-cancel', { id: a.id })), spacer, mk('go', '承認へ進む', () => post('/approve-step', { id: a.id })));
@@ -118,12 +120,13 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
       if (fail) box.append(el('p', 'ap-alert', '事前審査に不合格があるため、許可できません'));
     } else if (step === 'grace') {
       const c = el('p', 'ap-count'); live.count = c; box.append(c);
-      bar.append(mk('deny big', '取り消す', () => post('/approve-cancel', { id: a.id })));
+      bar.append(cancelBtn());
     } else if (step === 'approved') {
       bar.append(mk('deny', '許可を取り消す', () => post('/approve-cancel', { id: a.id })));
     }
     box.append(bar);
     if (errMsg) box.append(el('p', 'ap-err', errMsg));
+    function cancelBtn() { return mk('deny big', '取り消す', () => post('/approve-cancel', { id: a.id })); }
   }
 
   function render() {

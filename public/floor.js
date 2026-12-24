@@ -14,11 +14,6 @@ import { mountRemote } from './remote-ui.js';
 
 // フロアの画面の骨組み(固定の文字だけ。サーバーの値は入れない)
 const FLOOR_HTML = `
-<div id="attn" class="attn" role="alert" hidden>
-  <span class="attn-ic" aria-hidden="true">🔔</span>
-  <span class="attn-t">社長の回答待ち</span><b class="attn-n">0</b><span class="attn-u">件</span>
-  <span class="attn-l"></span>
-</div>
 <div id="stage"><button id="m-zoom" class="m-zoom" type="button" aria-pressed="false" aria-label="オフィスを拡大して見る">🔍 拡大</button></div>
 <section id="m-roster" class="panel" aria-label="担当の状況">
   <p id="m-sum" class="m-sum" role="status">オフィスの状態を受け取っています…</p>
