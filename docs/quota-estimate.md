@@ -35,6 +35,10 @@ otherwise "戻る日時まで持ちます". Until 3% of the window has elapsed n
 
 ## Today's remainder (weekly only, "今日の残り 約〇%分")
 
+Off by default. It is shown only after the "📅 今日の残り" switch in the left panel's settings
+("⚙ 通知・読み上げの設定") is turned on; the choice is kept in this browser's localStorage
+(`mimamori.showTodayLeft`). The remaining-token estimate and the "will it last" line are always shown.
+
 Days are counted back from the reset time in 24-hour units. With `daysLeft = ceil(time left / 24h)`
 (1 to 7), today is day `7 - daysLeft + 1`, and the target by the end of today is
 `100 * (7 - daysLeft + 1) / 7` percent used. Remainder = target - pct_now (never below 0).

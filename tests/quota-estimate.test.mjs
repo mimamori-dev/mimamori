@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { WEIGHTS, weightedTokens, createCalibration, estimateWindow, todayLeftPct, fmtMan } from '../public/quota-estimate.js';
+import { WEIGHTS, weightedTokens, createCalibration, estimateWindow, todayLeftPct, fmtMan, todayLeftEnabled, todayLeftLine, TODAY_LEFT_KEY } from '../public/quota-estimate.js';
 
 const NOW = Date.UTC(2026, 11, 20, 3, 0, 0); // 固定の「今」(ms)
 const sec = (ms) => Math.floor(ms / 1000);
@@ -95,6 +95,30 @@ test('今日の残り: 戻る日時から数えた1日ごとに 100÷7 ずつの
   assert.equal(todayLeftPct({ pct: 80, resetsAt, nowMs: NOW }), 0); // 超えていたら 0
   assert.equal(todayLeftPct({ pct: null, resetsAt, nowMs: NOW }), null);
   assert.equal(todayLeftPct({ pct: 10, resetsAt: sec(NOW) - 5, nowMs: NOW }), null);
+});
+
+test('今日の残り: 設定が無ければ出ない。設定でオンにすると出る', () => {
+  const resetsAt = sec(NOW) + 3.5 * 86400;
+  const est = estimateWindow({ win: { pct: 30, resetsAt }, kind: 'week', nowMs: NOW, calib: null });
+  const store = (v) => ({ getItem: (k) => (k === TODAY_LEFT_KEY ? v : null) });
+  assert.equal(todayLeftEnabled(store(null)), false, '既定はオフ');
+  assert.equal(todayLeftEnabled({ getItem() { throw new Error('x'); } }), false, '読めなくてもオフ');
+  assert.equal(todayLeftEnabled(store('0')), false);
+  assert.equal(todayLeftEnabled(store('1')), true);
+  assert.equal(todayLeftLine(est, todayLeftEnabled(store(null))), null, '既定では「今日の残り」を出さない');
+  assert.match(todayLeftLine(est, todayLeftEnabled(store('1'))), /^今日の残り 約\d+%分$/);
+  const used = estimateWindow({ win: { pct: 80, resetsAt }, kind: 'week', nowMs: NOW, calib: null });
+  assert.match(todayLeftLine(used, true), /使い切りました/);
+  // 残りトークンと「持つか」は設定に関わらず計算に残る
+  assert.ok(est.pace && 'remainingTokens' in est);
+});
+
+test('今日の残り: office.js は設定の判定を通してだけ出し、残りトークン・持つかの行は設定に左右されない', async () => {
+  const fs = await import('node:fs');
+  const js = fs.readFileSync(new URL('../public/office.js', import.meta.url), 'utf8');
+  assert.ok(js.includes('todayLeftLine(est, todayLeftEnabled())'));
+  assert.ok(!js.includes('est.todayLeftPct'), '設定を通さず直接出していない');
+  assert.ok(js.includes('残りトークン: 計測中') && js.includes('戻る日時まで持ちます'));
 });
 
 test('万トークンの丸め', () => {

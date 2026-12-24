@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { fmtK } from './fmt-tokens.js';
-import { createCalibration, estimateWindow, fmtMan } from './quota-estimate.js';
+import { createCalibration, estimateWindow, fmtMan, todayLeftEnabled, todayLeftLine, TODAY_LEFT_KEY } from './quota-estimate.js';
 import { redactPaths, redactText, clipRedacted, stripPasteMarks } from '/shared/redact.mjs'; // サーバーと同じ伏せ字の実装(二重実装しない)
 import { createArrivalTracker, ARRIVAL_TEXT, counterText, closingText } from './arrival.js';
 import { tagRestText } from './rest-seat.js';
@@ -2164,7 +2164,8 @@ function quotaRow(label, w, kind) {
     const pe = el('p', 'q-est', paceText);
     if (pc?.willReach) pe.dataset.warn = '1';
     row.append(pe);
-    if (kind !== 'five' && est.todayLeftPct != null) row.append(el('p', 'q-est', est.todayLeftPct > 0 ? `今日の残り 約${Math.round(est.todayLeftPct)}%分` : '今日の目安はすでに使い切りました'));
+    const tl = todayLeftLine(est, todayLeftEnabled());
+    if (tl) row.append(el('p', 'q-est', tl));
   }
   return row;
 }
@@ -3134,6 +3135,19 @@ $('#ex-pk-ok').addEventListener('click', async () => {
   btn.addEventListener('click', () => {
     document.cookie = `${KEY}=${own() ? 'std' : 'own'}; Path=/; Max-Age=31536000; SameSite=Strict`;
     location.reload(); // 見せる内容はサーバーが決める。読み込み直して、表示を切り替える
+  });
+  paint();
+})();
+
+// --- 「今日の残り」の表示(既定はオフ。このブラウザだけに保存) ---
+(() => {
+  const btn = document.getElementById('today-left-sw');
+  if (!btn) return;
+  const paint = () => { const on = todayLeftEnabled(); btn.setAttribute('aria-checked', String(on)); btn.classList.toggle('on', on); btn.querySelector('b').textContent = on ? 'ON' : 'OFF'; };
+  btn.addEventListener('click', () => {
+    try { localStorage.setItem(TODAY_LEFT_KEY, todayLeftEnabled() ? '0' : '1'); } catch { /* 保存できなければ切り替わらない */ }
+    paint();
+    renderQuota();
   });
   paint();
 })();

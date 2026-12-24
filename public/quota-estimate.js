@@ -72,6 +72,17 @@ export function estimateWindow({ win, kind, nowMs, calib }) {
   return out;
 }
 
+// 「今日の残り」は設定でオンにしたときだけ出す(既定はオフ)。保存先はこのブラウザの localStorage
+export const TODAY_LEFT_KEY = 'mimamori.showTodayLeft';
+export function todayLeftEnabled(storage = globalThis.localStorage) {
+  try { return storage?.getItem(TODAY_LEFT_KEY) === '1'; } catch { return false; }
+}
+/** @returns {string|null} 出す文。オフ・週間枠以外・計算できないときは null */
+export function todayLeftLine(est, enabled) {
+  if (!enabled || !est || est.todayLeftPct == null) return null;
+  return est.todayLeftPct > 0 ? `今日の残り 約${Math.round(est.todayLeftPct)}%分` : '今日の目安はすでに使い切りました';
+}
+
 export function fmtMan(n) {
   if (n >= 1e8) return `${(n / 1e8).toFixed(1)}億`;
   const m = n / 1e4;

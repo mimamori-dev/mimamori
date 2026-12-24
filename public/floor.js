@@ -43,6 +43,7 @@ const FLOOR_HTML = `
     <button id="attn-sound" class="tts-sw on" type="button" role="switch" aria-checked="true" title="回答待ちが増えたときに短い音を鳴らします">🔔 通知音 <b>ON</b></button>
     <button id="attn-notify" class="tts-sw" type="button" hidden>🔔 通知を許可</button>
     <button id="view-own" class="tts-sw" type="button" role="switch" aria-checked="false" title="この PC で開くと最初は ON(指示文・ファイル名・コマンドの中身などが出ます)。OFF は撮影モード(撮影・シェアしても安全な、決まった項目だけの表示)で、上の帯の「撮影モード」と同じです。シェア画像・書き出すファイルは、どちらでも決まった項目だけです">👁 自分用の表示 <b>OFF</b></button>
+    <button id="today-left-sw" class="tts-sw" type="button" role="switch" aria-checked="false" title="週間枠に「今日の残り 約〇%分」を出します(既定はOFF。このブラウザだけに保存)">📅 今日の残り <b>OFF</b></button>
     <p id="attn-hint" class="note" hidden>ブラウザの制限で、最初に画面をクリックしたあとから鳴ります</p>
   </div>
   <div id="tts" class="tts">
