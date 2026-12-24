@@ -9,6 +9,7 @@ import { tagRestText } from './rest-seat.js';
 import { tagHead, withRole, groupWorking, mergeSameBubbles, capByPriority, OVERLAY_MAX } from './role-label.js';
 import { createScope } from './floor-scope.js';
 import { resolveTagLayout } from './tag-layout.js';
+import { createTagGate, tagSignature } from './tag-gate.js';
 import { planSeats } from './seat-plan.js';
 import { progressModel, boardProgressText, boardNameText, breakEta, boardShort } from './progress-view.js';
 import { seatPlan } from './meeting-view.js';
@@ -2422,13 +2423,19 @@ function clampTags() {
 // 予測は頭の上の位置を画面へ投影して出すので、床にいる間も同じ式で判定でき、ちらつかない(戻すのは余白 12px ぶん空いてから)
 const _tv = new THREE.Vector3();
 let tagChkAt = -1e9;
+const chkGate = createTagGate();
+const CHK_WALLS = ['building-bar', 'board', 'decision', 'waitbar', 'leftcol', 'feed', 'inbox', 'approval'];
+const LAY_WALLS = ['building-bar', 'board', 'leftcol', 'feed', 'inbox', 'decision', 'waitbar', 'approval', 'm-zoom', 'shoot-mark'];
+// 札・吹き出し・欄・窓・カメラが前回と同じなら、全アバター・全欄の getBoundingClientRect を取り直さない(結果が同じため)
+const tagSig = (ids, extra = []) => tagSignature({ stage, walls: [...ids.map((i) => document.getElementById(i)), ...extra], avatars, camera, win: window });
 function checkTagOverhead(nowMs) {
   if (nowMs - tagChkAt < 300) return;
   tagChkAt = nowMs;
+  if (!chkGate.changed(tagSig(CHK_WALLS), nowMs)) return;
   const sr = stage.getBoundingClientRect();
   if (!sr.width) return;
   const walls = []; // 画面の上に重なる帯・欄(名札が隠れる場所)
-  for (const id of ['building-bar', 'board', 'decision', 'waitbar', 'leftcol', 'feed', 'inbox', 'approval']) {
+  for (const id of CHK_WALLS) {
     const w = document.getElementById(id);
     if (!w) continue;
     const r = w.getBoundingClientRect();
@@ -2467,9 +2474,11 @@ function checkTagOverhead(nowMs) {
 // 札の元の位置は「いまの四角 − いまのずらし量」で出すので、ずらしても元の位置は動かない。作業中の札を先に置き、ほかの札がよける。
 let tagLinks = null;
 let tagLayAt = -1e9;
+const layGate = createTagGate();
 function layoutTags(nowMs) {
   if (nowMs - tagLayAt < 300) return;
   tagLayAt = nowMs;
+  if (!layGate.changed(tagSig(LAY_WALLS, [arrHud]), nowMs)) return;
   const sr = stage.getBoundingClientRect();
   if (!sr.width) return;
   { // 作業中が多い(11人〜)ときは、札の「いま: …」の行を省いて低くする(札の幅は縮めない)。人数で決めるので、位置の結果でゆれない
@@ -2487,7 +2496,7 @@ function layoutTags(nowMs) {
     const d = a.tagD ?? { dx: 0, dy: 0 };
     items.push({ id, a, e, x: r.left - sr.left - d.dx, y: r.top - sr.top - d.dy, w: r.width, h: r.height, prio: a.tagObj.element.classList.contains('is-working') ? 2 : 0 });
   }
-  for (const wid of ['building-bar', 'board', 'leftcol', 'feed', 'inbox', 'decision', 'waitbar', 'approval', 'm-zoom', 'shoot-mark']) { // 動かさない欄(札が隠れる所)。札はそこを避ける
+  for (const wid of LAY_WALLS) { // 動かさない欄(札が隠れる所)。札はそこを避ける
     const w = document.getElementById(wid);
     const r = w?.getBoundingClientRect();
     if (r && r.width && r.height) items.push({ id: `#${wid}`, x: r.left - sr.left, y: r.top - sr.top, w: r.width, h: r.height, fixed: true });

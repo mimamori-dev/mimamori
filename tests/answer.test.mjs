@@ -55,6 +55,16 @@ test('正常: --stdin の日本語がそのまま掲示され、by は部長の�
   } finally { await s.close(); }
 });
 
+test('標準入力の先頭に BOM(PowerShell 5.1 の UTF-8 出力)があっても掲示される(ANS-1)', async () => {
+  const s = await startTestServer({ port: 0, allowedRoot: dir });
+  try {
+    const r = await run(['--stdin'], '\uFEFF' + JSON.stringify({ question: 'BOM付きの相談', answer: 'BOM付きの答え' }), s.port);
+    assert.equal(r.code, 0);
+    const sn = await snapOf(s);
+    assert.deepEqual(sn.answers.map((a) => a.question), ['BOM付きの相談']);
+  } finally { await s.close(); }
+});
+
 test('空・長すぎ: 空は載せず、長すぎは100字/300字で切り、どれも終了コード0', async () => {
   const s = await startTestServer({ port: 0, allowedRoot: dir });
   try {

@@ -15,7 +15,8 @@ try {
   if (process.argv.includes('--stdin') || (!question && !process.stdin.isTTY)) {
     const chunks = [];
     for await (const c of process.stdin) chunks.push(c);
-    ({ question, answer } = JSON.parse(Buffer.concat(chunks).toString('utf8')) ?? {});
+    // PowerShell 5.1 の UTF-8 出力は先頭に BOM が付き、そのままだと JSON.parse が落ちて黙って何も出ない(ANS-1)ので外す
+    ({ question, answer } = JSON.parse(Buffer.concat(chunks).toString('utf8').replace(/^\uFEFF/, '')) ?? {});
   }
   question = clip(question, 100);
   answer = clip(answer, 300);

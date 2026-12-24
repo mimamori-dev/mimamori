@@ -63,10 +63,32 @@ export const rafThrottleScript = (fps) => `(() => {
 // os.setPriority は起動した本体にしか効かず、あとから生まれた子プロセスは Chrome 自身の優先度ではなく既定で動く。
 // 2コアの CI で Chrome が CPU を取り合って、サーバーの1回の応答が数秒〜17秒かかった(診断の数字)ので、サーバーを先に走らせる。
 // 失敗しても試験は続ける(速度のための調整で、合否の条件ではない)。Windows 以外では何もしない。
+// 根 rootPid の子孫の PID を返す(根を含む)。procs は { pid, ppid, created } の配列(created は作成時刻。比べられる数ならなんでもよい)。
+// ParentProcessId だけで辿ると、親が死んだあとに PID を使い回された別のプロセスを子孫と誤認する。子は親より後に作られるので、親より古いものは外す。
+export const descendantPids = (procs, rootPid) => {
+  const byPid = new Map(procs.map((p) => [p.pid, p]));
+  const ids = new Set([rootPid]);
+  const created = new Map([[rootPid, byPid.get(rootPid)?.created ?? -Infinity]]); // 一覧に根が無いときは時刻で外さない
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const p of procs) {
+      if (ids.has(p.pid) || !ids.has(p.ppid)) continue;
+      if (p.created < created.get(p.ppid)) continue; // 親より古い=PID の使い回し
+      ids.add(p.pid); created.set(p.pid, p.created); grew = true;
+    }
+  }
+  return [...ids];
+};
+
 export const lowerTreePriority = (pid) => {
   if (process.platform !== 'win32' || !pid) return false;
-  const ps = `$ids=@(${Number(pid)}); $all=Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId; do { $n=@($all | Where-Object { $ids -contains $_.ParentProcessId -and $ids -notcontains $_.ProcessId } | ForEach-Object { $_.ProcessId }); $ids+=$n } while ($n.Count); $cpu=0; foreach ($i in $ids) { try { $pr=Get-Process -Id $i -ErrorAction Stop; $pr.PriorityClass='Idle'; $cpu+=$pr.TotalProcessorTime.TotalSeconds } catch {} }; Write-Output ('procs=' + $ids.Count + ' cpu=' + [int]$cpu + 's')`;
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 15_000, windowsHide: true });
+  const run = (ps) => spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 15_000, windowsHide: true });
+  const list = run(`Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate.ToUniversalTime().Ticks }`);
+  if (list.status !== 0) return false;
+  const procs = String(list.stdout).split(/\r?\n/).map((l) => l.trim().split(' ').map(Number)).filter((v) => v.length === 3 && v.every(Number.isFinite)).map(([p, pp, c]) => ({ pid: p, ppid: pp, created: c }));
+  const ids = descendantPids(procs, Number(pid));
+  const r = run(`$cpu=0; foreach ($i in @(${ids.join(',')})) { try { $pr=Get-Process -Id $i -ErrorAction Stop; $pr.PriorityClass='Idle'; $cpu+=$pr.TotalProcessorTime.TotalSeconds } catch {} }; Write-Output ('procs=' + ${ids.length} + ' cpu=' + [int]$cpu + 's')`);
   return r.status === 0 ? String(r.stdout).trim() : false; // 成功なら「プロセス数と、Chrome 全体がこれまでに使った CPU 秒」(段階ログに残す)
 };
 
@@ -82,7 +104,9 @@ export const workerDoneEvent = (i) => ({ kind: 'subagent_done', text: 'できま
 
 // 担当ごとのイベント列を、同時 limit 人までの担当どうしは並列に・同じ担当の中は順に送る。直列の最大48回の往復が60秒の上限を食うのを避けつつ、
 // 全員(最大24人)を一斉に送ると、CPU を取り合う2コアの CI でサーバーの応答待ちが重なって逆に遅くなった(診断: 7人同時で1回5秒)ので、少数ずつにする。
-export const SEND_CONCURRENCY = Number(process.env.TAG_DOM_SEND_CONCURRENCY ?? 3);
+// 数字でない・0以下(NaN・空文字・負)のときは既定値に戻す。NaN のままだと送る道が0本になり、送信が1件も走らない。
+export const parseSendConcurrency = (raw, fallback = 3) => { const n = Math.floor(Number(raw)); return raw != null && String(raw).trim() !== '' && Number.isFinite(n) && n > 0 ? n : fallback; };
+export const SEND_CONCURRENCY = parseSendConcurrency(process.env.TAG_DOM_SEND_CONCURRENCY);
 export const runPerWorker = async (groups, send, limit = SEND_CONCURRENCY) => {
   let next = 0;
   const lane = async () => { while (next < groups.length) { const evs = groups[next++]; for (const ev of evs) await send(ev); } };
