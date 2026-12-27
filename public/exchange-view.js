@@ -75,7 +75,7 @@ export function staffScore(ev, seat) {
     return {
       total, diff, low: s.low === true || total < LOW_LINE, prevTotal: num(s.previous?.total), count: num(s.count),
       items: Object.entries(s.latest.scores ?? {}).map(([label, score]) => ({ label, score: num(score), diff: num(s.diff?.scores?.[label]), low: num(score) !== null && score < LOW_LINE })),
-      bonus: adjustModel(s.latest.bonus), penalty: adjustModel(s.latest.penalty), time: ms(s.latest.time), good: s.latest.good ?? '', improve: s.latest.improve ?? '', task: s.latest.task ?? '', own: true,
+      bonus: adjustModel(s.latest.bonus), penalty: adjustModel(s.latest.penalty), time: ms(s.latest.time), good: s.latest.good ?? '', improve: s.latest.improve ?? '', task: s.latest.task ?? '', own: true, auto: s.auto === true,
     };
   }
   const total = num(s.total);
@@ -84,7 +84,7 @@ export function staffScore(ev, seat) {
   return {
     total, diff, low: s.low === true || total < LOW_LINE, prevTotal: diff === null ? null : Math.round((total - diff) * 10) / 10, count: null,
     items: (Array.isArray(s.items) ? s.items : []).map((it) => ({ label: String(it?.label ?? ''), score: num(it?.score), diff: num(it?.diff), low: num(it?.score) !== null && it.score < LOW_LINE })),
-    bonus: adjustModel(s.bonus), penalty: adjustModel(s.penalty), time: num(s.t), own: false,
+    bonus: adjustModel(s.bonus), penalty: adjustModel(s.penalty), time: num(s.t), own: false, auto: s.auto === true,
   };
 }
 
@@ -106,7 +106,7 @@ export function bossCard(ev) {
     const total = num(b.total ?? b.latest.total);
     if (total === null) return null;
     return {
-      total, totalDiff: num(b.totalDiff), low: b.totalLow === true || total < LOW_LINE, own: true, bonus: adjustModel(b.latest.bonus), penalty: adjustModel(b.latest.penalty),
+      total, totalDiff: num(b.totalDiff), low: b.totalLow === true || total < LOW_LINE, own: true, auto: b.auto === true, bonus: adjustModel(b.latest.bonus), penalty: adjustModel(b.latest.penalty),
       items: (b.items ?? []).map((it) => ({ label: String(it.name ?? ''), score: num(it.score), previous: num(it.previous), diff: num(it.diff), low: it.low === true || (num(it.score) !== null && it.score < LOW_LINE) })),
       history: (b.history ?? []).map((h) => ({ t: ms(h.time), total: num(h.total), task: h.task ?? '', good: h.good ?? '', improve: h.improve ?? '' })).filter((h) => h.total !== null),
     };
@@ -116,7 +116,7 @@ export function bossCard(ev) {
   const total = num(b.total);
   if (total === null) return null;
   return {
-    total, totalDiff: num(b.totalDiff), low: b.totalLow === true || total < LOW_LINE, own: false, bonus: adjustModel(b.bonus), penalty: adjustModel(b.penalty),
+    total, totalDiff: num(b.totalDiff), low: b.totalLow === true || total < LOW_LINE, own: false, auto: b.auto === true, bonus: adjustModel(b.bonus), penalty: adjustModel(b.penalty),
     items: (b.items ?? []).map((it) => ({ label: String(it?.label ?? ''), score: num(it?.score), previous: num(it?.previous), diff: num(it?.diff), low: it?.low === true || (num(it?.score) !== null && it.score < LOW_LINE) })),
     history: (b.history ?? []).map((h) => ({ t: num(h?.t), total: num(h?.total), task: '', good: '', improve: '' })).filter((h) => h.total !== null),
   };

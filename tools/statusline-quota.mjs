@@ -7,7 +7,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const port = Number(process.env.OFFICE_PORT ?? 4317);
 // 既定は従来どおり。負荷の高いテスト機でだけ環境変数で延ばす
 const sendMs = Number(process.env.OFFICE_SEND_TIMEOUT_MS) || 800;
 const LOG_MAX = 200 * 1024;
@@ -15,7 +14,10 @@ const LOG_KEEP = 100 * 1024;
 
 // サーバーと同じ決め方(OFFICE_DATA_DIR、無ければ本体の data/)。書けなければ OS の一時フォルダ
 const here = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = process.env.OFFICE_DATA_DIR ? path.resolve(process.env.OFFICE_DATA_DIR) : path.join(here, '..', 'data');
+// npx hooks の永続コピーから動くときは、bin の記録したポートと設定フォルダの data を使う(読めなければ従来どおり)
+const info = await import('../lib/install-info.mjs').catch(() => null);
+const port = info ? info.resolvePort({ pkgDir: path.join(here, '..') }) : Number(process.env.OFFICE_PORT ?? 4317);
+const dataDir = process.env.OFFICE_DATA_DIR ? path.resolve(process.env.OFFICE_DATA_DIR) : (info?.isInstalledPackage(path.join(here, '..')) ? path.join(info.configDir(), 'data') : path.join(here, '..', 'data'));
 const logDirs = [path.join(dataDir, 'logs'), path.join(os.tmpdir(), 'mimamori')];
 
 let inputKeys = [];

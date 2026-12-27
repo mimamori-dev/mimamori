@@ -55,7 +55,7 @@ const ENUMS = {
   kind: /^(prompt|delegate|todo|subagent_start|tool|subagent_done|ask|waiting|stop|say|answer|quota|session_start|inbox|answer-read|decision|estimate|deliverable|project|other|done|permission|question|idle|approve|video|pdf|pptx|xlsx|html|doc|image|dir|file)$/,
   status: /^(idle|working|waiting|done|queued|assigning|pending|answered|confirming|resolved|new|read|opened|approving|rejecting|approved|rejected|dismissed)$/,
   progressState: /^(preparing|none)$/,
-  basis: /^(history|default)$/,
+  basis: /^(history|default|agents)$/, // agents: 出した担当の数から出した%(目安)の印
   column: /^(working|waiting|reviewing|done)$/,
   toolKind: /^(read|write|run|search|other)$/,
   theme: /^(default|wood|night|sea|washitsu|forest|sunset)$/, // 画面の雰囲気(決まった一覧。名簿の自由な文字列は通さない)
@@ -67,7 +67,7 @@ const ENUMS = {
   date: /^\d{4}-\d{2}-\d{2}$/,
   dir: /^(to|back)$/, // やりとり履歴の向き(部長→担当 / 担当→部長)
   // コマンド窓のボタン名(サーバーの設定で決めた名前。このテストでは「表示」)・判断カードの番号・よく使う場所の決まった名前
-  label: /^(?:表示|選択肢\d{1,2}|デスクトップ|ドキュメント|ホーム)$/,
+  label: /^(?:表示|選択肢\d{1,2}|デスクトップ|ドキュメント|ホーム|正確さ|目的への貢献|判断の質)$/, // 末尾の3つは、自動(目安)の評価の項目名(lib/public-view.mjs の EVAL_LABELS にある決まった名前)
   reason: /^(?:開けないフォルダです|フォルダではありません|絶対パスで指定してください|できませんでした)$/, // サーバーの決まった文
 };
 const ID_KEYS = new Set(['id', 'seat', 'agentId', 'agentType', 'targetType', 'type', 'error', 'state', 'result', 'arrivedSeats']);

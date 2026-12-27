@@ -76,6 +76,7 @@ export function describeFloor(f, level, own = false) {
     cls: `floor st-${STATUS_LABEL[f.status] ? f.status : 'idle'}${alert ? ` al-${f.alert}` : ''}`,
     lit: litWindows(f),
   };
+  if (f.pc === 'run' || f.pc === 'stale') { d.pc = f.pc; d.pcText = f.pc === 'stale' ? '🎬 止まっているかも' : '🎬 書き出し中'; } // PC作業中の窓の印(固定の2語。サーバーの文字は入れない)
   if (own && f.folderName) d.folder = String(f.folderName);
   return d;
 }
@@ -249,7 +250,7 @@ function makeTile(onEnter) {
   b.type = 'button';
   const plate = el('span', 'fl-plate');
   const meta = el('span', 'fl-meta');
-  meta.append(el('span', 'fl-staff'), el('span', 'fl-state'));
+  meta.append(el('span', 'fl-staff'), el('span', 'fl-state'), el('span', 'fl-pc'));
   plate.append(el('span', 'fl-num'), el('span', 'fl-name'), meta);
   const wins = el('span', 'fl-wins');
   for (let i = 0; i < WINDOWS; i++) {
@@ -278,10 +279,14 @@ function paintTile(b, f0, level, compact, own) {
   b.querySelector('.fl-staff').textContent = d.staff;
   b.querySelector('.fl-state').textContent = d.state;
   b.querySelector('.fl-bubble').textContent = d.bubble;
+  // PC作業中(書き出し中)の印: 窓の1つ目に青い画面、段の札に「書き出し中」。止まっているかもは別の色と語。固定の語だけ(サーバーの文字は入れない)
+  const pcMark = d.pc ?? null;
+  if (pcMark) { b.classList.add(`pc-${pcMark}`); b.querySelector('.fl-pc').textContent = d.pcText; }
   b.setAttribute('aria-label', d.label);
   const say = compact ? null : windowSay(f, level);
   b.querySelectorAll('.win').forEach((w, i) => {
     w.classList.toggle('on', d.lit.includes(i));
+    w.classList.toggle('pc', !!pcMark && i === 0);
     d.say = say && say.win === i ? say.text : ''; // 決まった言葉(WINDOW_SAY)だけ
     const sp = w.querySelector('.win-say');
     if (sp && sp.textContent !== d.say) sp.textContent = d.say;

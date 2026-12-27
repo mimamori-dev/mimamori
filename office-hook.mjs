@@ -60,7 +60,9 @@ try {
   const input = JSON.parse(raw);
   // 静的 import だと lib の構文エラーで終了コード1になるので、ここで読んで失敗も握りつぶす。
   // 送る本体は lib の共通関数で作る(宣言・cwd・起動場所・会話の鍵・重複の見分け。サーバーが cwd・transcript から導いた階と食い違えば捨てる)。認証情報らしい文字列は送る前に伏せる
-  const { buildHookEvent } = await import('./lib/hook-payload.mjs');
+  const { buildHookEvent, isRecordablePostTool } = await import('./lib/hook-payload.mjs');
+  // PostToolUse は Bash と Write/Edit 以外なら何もしない(未知の形でも落ちない)
+  if (input && typeof input === 'object' && input.hook_event_name === 'PostToolUse' && !isRecordablePostTool(input)) process.exit(0);
   const ev = buildHookEvent(input, { now: Date.now(), project: projectArg, raw, env: process.env });
   if (ev) {
     if (ev.kind === 'session_start') await ensureServerAndBrowser();

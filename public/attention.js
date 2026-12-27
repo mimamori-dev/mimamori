@@ -26,7 +26,7 @@ export function mountAttention(scope) {
   }
 
   const g = typeof window !== 'undefined' ? window : globalThis;
-  g.__attn = { pendingOf, clip };
+  g.__attn = { pendingOf, clip, beep }; // beep: PC作業中の帯の「完了」の通知音(pc-band.js)が共有する。通知音の設定がオフ・遠隔のときは鳴らない
   if (typeof document === 'undefined' || !document.getElementById) return;
 
   const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };

@@ -105,6 +105,12 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
     esList.replaceChildren(...(list.length ? list.slice().reverse().map((e) => {
       const li = el('li', `pn-card pn-est-card${e.done ? ' done' : ''}`);
       li.append(el('div', 'pn-card-title', e.title));
+      if (e.auto) { // hook の事実だけから作った目安(分で出す。5時間枠は取れたときだけ)
+        li.append(el('div', 'pn-est-line', `予想 ${e.predictedMin != null ? `約${e.predictedMin}分` : '履歴がまだありません'}(自動(目安))`));
+        if (e.done) li.append(el('div', 'pn-est-line', `実績 ${e.actualMin ?? 0}分${e.actualFiveHourPct != null ? ` / 5時間 +${fmtPct(e.actualFiveHourPct)}` : ''}`));
+        else li.append(el('div', 'pn-est-line pn-est-wait', '実績待ち'));
+        return li;
+      }
       li.append(line('予想', e.tokens, e.fiveHourPct, e.weekPct));
       if (e.actualTokens != null || e.actualFiveHourPct != null || e.actualWeekPct != null) {
         li.append(line('実績', e.actualTokens, e.actualFiveHourPct, e.actualWeekPct));
@@ -260,6 +266,7 @@ const { window, document, setInterval, setTimeout, requestAnimationFrame } = sco
     const ic = el('span', 'pn-ic', icon);
     ic.setAttribute('aria-hidden', 'true');
     const tx = el('div', 'pn-card-tx');
+    if (d.candidate) tx.append(el('span', 'pn-sns-badge pending', '候補'));
     if (d.sns) tx.append(st === 'rejected' && !d.posted ? el('span', 'pn-sns-badge rejected', '差し戻し済み') : el('span', `pn-sns-badge ${d.posted ? 'posted' : 'pending'}`, d.posted ? `投稿済み ${fmtDT(d.postedAt)}`.trim() : '未投稿'));
     tx.append(el('b', 'pn-card-title', d.title ?? ''));
     tx.append(el('small', 'pn-card-meta', [label, d.fileName, fmtTime(d.createdAt)].filter(Boolean).join(' ・ ')));

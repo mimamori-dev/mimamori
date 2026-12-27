@@ -1580,8 +1580,8 @@ function renderAvatars() {
     if (score) { // 評価があるときだけ小さな点数を出す。低いときは色だけでなく印(⚠)も付ける
       a.sc.hidden = false;
       a.sc.className = `sc${score.low ? ' low' : ''}`;
-      a.sc.textContent = `${score.low ? '⚠' : '★'}${fmtScore(score.total)}`;
-      a.sc.title = `最新の評価 ${fmtScore(score.total)}点${score.low ? '(6点未満)' : ''}`;
+      a.sc.textContent = `${score.low ? '⚠' : '★'}${fmtScore(score.total)}${score.auto ? '(目安)' : ''}`; // 自動の分は、判断の評価と取り違えないよう「(目安)」を付ける
+      a.sc.title = `${score.auto ? '自動(目安)の評価' : '最新の評価'} ${fmtScore(score.total)}点${score.low ? '(6点未満)' : ''}`;
     } else a.sc.hidden = true;
     let kind = null;
     let text = '';

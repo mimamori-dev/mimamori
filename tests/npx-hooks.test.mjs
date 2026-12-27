@@ -20,15 +20,14 @@ test('npx の一時置き場と、npm 経由の導入先を見分ける', () => 
   assert.equal(isInstalledPackage('/home/u/src/mimamori'), false);
 });
 
-test('npx の置き場からの hook 導入は、理由と正しい手順を出して断り、何も書かない', async () => {
+test('npx の置き場から --user 無しは、正しい手順を出して断り、何も書かない', async () => {
   const errs = [];
   const orig = console.error;
   console.error = (m) => errs.push(String(m));
   let code;
-  try { code = await hooksMain(['--user', '--yes'], '/h/.npm/_npx/abc/node_modules/mimamori'); } finally { console.error = orig; }
+  try { code = await hooksMain(['--yes'], '/h/.npm/_npx/abc/node_modules/mimamori'); } finally { console.error = orig; }
   assert.equal(code, 1);
-  assert.match(errs.join('\n'), /npm i -g mimamori/);
-  assert.match(errs.join('\n'), /mimamori hooks --user/);
+  assert.match(errs.join('\n'), /npx mimamori hooks --user/);
   assert.match(errs.join('\n'), /--demo/);
   assert.equal(errs.join('\n'), NPX_REFUSAL);
 });
@@ -74,7 +73,7 @@ test('mimamori hooks --help / -h は、hooks 用の説明を出して終わる(�
     const r = spawnSync(process.execPath, [path.join(root, 'bin', 'mimamori.mjs'), 'hooks', flag], { encoding: 'utf8' });
     assert.equal(r.status, 0);
     assert.doesNotMatch(r.stdout + r.stderr, /知らない引数/);
-    for (const w of ['--user', '--project', '--dry-run', '--uninstall', 'お勧め']) assert.ok(r.stdout.includes(w), w);
+    for (const w of ['--user', '--project', '--dry-run', '--uninstall', 'お勧め', 'statusLine']) assert.ok(r.stdout.includes(w), w);
   }
 });
 

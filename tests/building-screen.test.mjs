@@ -137,9 +137,9 @@ test('経路: ハッシュの読み取りと不正な鍵の拒否', async () => 
 
 test('ビルの絵に使う FloorTile の項目は許可リストのキーだけ', () => {
   const src = pub('building.js');
-  // タイルへ入れる値は FloorTile のキー(name/staff/status/alert/alertCount)と folderName(自分用のみ)だけ
+  // タイルへ入れる値は FloorTile のキー(name/staff/status/alert/alertCount)と pc(run/stale の2語だけ)と folderName(自分用のみ)だけ
   const used = new Set([...src.matchAll(/\bf\.(\w+)/g)].map((m) => m[1]));
-  for (const k of used) assert.ok(['key', 'name', 'staff', 'status', 'alert', 'alertCount', 'folderName'].includes(k), k);
+  for (const k of used) assert.ok(['key', 'name', 'staff', 'status', 'alert', 'alertCount', 'folderName', 'pc'].includes(k), k);
   assert.match(src, /own && f\.folderName/);
   assert.doesNotMatch(src, /f\.(?:idleSec)/); // 経過は窓の明かりで見せ、秒は出さない
 });

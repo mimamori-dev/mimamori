@@ -79,10 +79,10 @@ export function progressModel(p, { own = false, working = true, state = null, wo
   const etaMin = etaOk(p.etaMin);
   return {
     kind: 'pct', pct, etaMin,
-    label: counted ? `${pct}%(${p.done}/${p.total})` : `${pct}%`,
-    tagLine: p.soon === true ? `${pct}%・もうすぐ` : etaMin ? `${pct}%・あと約${etaMin}分` : `${pct}%`, // 札の1行。分は目安があるときだけ。「もうすぐ」は一覧があり完了数が全体−1のときだけ(サーバーが soon を付ける)
+    label: counted ? `${pct}%(${p.done}/${p.total}${p.basis === 'agents' ? '・目安' : ''})` : `${pct}%`,
+    tagLine: (() => { const pc = p.basis === 'agents' ? `${pct}%(目安)` : `${pct}%`; return p.soon === true ? `${pc}・もうすぐ` : etaMin ? `${pc}・あと約${etaMin}分` : pc; })(), // 札の1行。分は目安があるときだけ。「もうすぐ」は一覧があり完了数が全体−1のときだけ(サーバーが soon を付ける)
     soon: p.soon === true,
-    agentsNote: p.basis === 'agents' ? '(担当数)' : '', // 担当の数から出した%(一覧の進みではない)ことを小さく添える
+    agentsNote: p.basis === 'agents' ? '(担当数・目安)' : '', // 担当の数から出した%(一覧の進みではない)ことを小さく添える
     eta: etaText(p.etaMin),
     current: own ? clip(p.current || doing, 40) : '',
     todos,

@@ -9,6 +9,7 @@ export const ROOM_SEATS = 4; // 会議室の立ち位置の数(office.js の MR_
 
 export const DECISION_LABEL = { do: 'やる', reshape: '形を変えてやる', stop: 'やめる', approve: '承認' };
 export const KIND_LABEL = { board: '役員会議', agm: '株主総会' };
+export const AUTO_LABEL = '自動(目安)';
 const AGM_VERDICT_TEXT = { approve: '承認します', do: '承認します', reshape: '形を変えることを条件に承認します', stop: '見送ります' };
 
 const str = (v) => (typeof v === 'string' ? v : '');
@@ -61,10 +62,10 @@ export function createStageTracker() {
     frame(stage, row, nowMs) {
       if (!stage || typeof stage.id !== 'string' || !row) { cur = null; return null; }
       if (finished.has(stage.id)) return null;
-      if (!cur || cur.id !== stage.id) cur = { id: stage.id, at: nowMs, turns: turnsOf(row), kind: row.kind, decision: row.decision, week: row.week ?? null };
+      if (!cur || cur.id !== stage.id) cur = { id: stage.id, at: nowMs, turns: turnsOf(row), kind: row.kind, decision: row.decision, week: row.week ?? null, auto: row.auto === true };
       const f = frameAt(cur.turns, nowMs - cur.at);
       if (f.phase === 'done') { finished.add(stage.id); return null; }
-      return { ...f, id: cur.id, kind: cur.kind, decision: cur.decision, turns: cur.turns, at: cur.at };
+      return { ...f, id: cur.id, kind: cur.kind, decision: cur.decision, turns: cur.turns, at: cur.at, auto: cur.auto };
     },
   };
 }
@@ -118,7 +119,7 @@ export function minutesRows(list) {
   return rows.slice().sort((a, b) => stamp(b) - stamp(a)).map((m) => {
     const own = isOwnRow(m);
     return {
-      id: m.id, own, kind: m.kind, kindLabel: KIND_LABEL[m.kind] ?? '会議', time: fmtMeetTime(m.time ?? m.t),
+      id: m.id, own, auto: m.auto === true, kind: m.kind, kindLabel: m.auto === true ? `会議(${AUTO_LABEL})` : KIND_LABEL[m.kind] ?? '会議', time: fmtMeetTime(m.time ?? m.t),
       decision: m.decision, decisionLabel: DECISION_LABEL[m.decision] ?? '', week: dateOk(m.week) ? m.week : null,
       why: str(m.why), minutes: own ? str(m.minutes) : '',
       attendees: m.attendees.map((a) => ({ role: str(a?.role) || '担当', stance: a?.stance ?? null, stanceLabel: DECISION_LABEL[a?.stance] ?? '', text: speechText(a, own), fixed: str(a?.text) })),

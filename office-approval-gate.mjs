@@ -5,9 +5,12 @@
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
-const port = Number(process.env.OFFICE_PORT ?? 4317);
 const here = path.dirname(fileURLToPath(import.meta.url));
-const configFile = process.env.OFFICE_APPROVAL_CONFIG || path.join(process.env.OFFICE_DATA_DIR ? path.resolve(process.env.OFFICE_DATA_DIR) : path.join(here, 'data'), 'approval-config.json');
+// npx hooks の永続コピーから動くときは、サーバーと同じ設定フォルダの data を見る(そうしないとスイッチが効かない)
+const info = await import('./lib/install-info.mjs').catch(() => null);
+const port = info ? info.resolvePort({ pkgDir: here }) : Number(process.env.OFFICE_PORT ?? 4317);
+const defaultData = info?.isInstalledPackage(here) ? path.join(info.configDir(), 'data') : path.join(here, 'data');
+const configFile = process.env.OFFICE_APPROVAL_CONFIG || path.join(process.env.OFFICE_DATA_DIR ? path.resolve(process.env.OFFICE_DATA_DIR) : defaultData, 'approval-config.json');
 
 async function readStdin() {
   const chunks = [];

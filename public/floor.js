@@ -5,6 +5,7 @@ import { createScope } from './floor-scope.js';
 import { startOffice } from './office.js';
 import { mountPanels } from './panels.js';
 import { mountAttention } from './attention.js';
+import { mountPcBand } from './pc-band.js';
 import { mountApprove } from './approve.js';
 import { mountSpeech } from './speech.js';
 import { mountMobile } from './mobile.js';
@@ -14,6 +15,8 @@ import { mountRemote } from './remote-ui.js';
 
 // フロアの画面の骨組み(固定の文字だけ。サーバーの値は入れない)
 const FLOOR_HTML = `
+<div id="pcband" class="pcband" role="status" aria-live="polite" hidden><div class="pcband-rows"></div><button type="button" class="pcband-more" hidden aria-haspopup="dialog" aria-controls="pcpanel"></button></div>
+<div id="pcpanel" class="pcpanel" role="dialog" aria-modal="false" aria-label="PC作業の全部の一覧" hidden><div class="pcpanel-h"><b>PC作業の全部の一覧</b><button type="button" class="pcpanel-x" aria-label="一覧を閉じる">閉じる(Esc)</button></div><div class="pcpanel-rows"></div></div>
 <div id="stage"><button id="m-zoom" class="m-zoom" type="button" aria-pressed="false" aria-label="オフィスを拡大して見る">🔍 拡大</button></div>
 <section id="m-roster" class="panel" aria-label="担当の状況">
   <p id="m-sum" class="m-sum" role="status">オフィスの状態を受け取っています…</p>
@@ -245,6 +248,7 @@ export function mountFloor(container, key, { onBack = () => {}, name = '' } = {}
   try {
     // ストリームを張る前に、受け取る側を先に付ける(最初の snapshot を取りこぼさない)
     mountAttention(scope);
+    mountPcBand(scope);
     mountPanels(scope);
     mountApprove(scope, { key });
     mountSpeech(scope);

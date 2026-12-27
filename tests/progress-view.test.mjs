@@ -76,8 +76,10 @@ test('一覧が無い作業中の席は「作業中・経過N分」(%は出さ�
 test('札の1行: 「40%・あと約15分」。etaMin が無いときは分を出さない。担当数ベースは小さな添え', () => {
   assert.equal(progressModel({ pct: 40, etaMin: 15 }).tagLine, '40%・あと約15分');
   for (const v of [null, 0, 1000, 1.5, undefined]) assert.equal(progressModel({ pct: 40, etaMin: v }).tagLine, '40%', String(v));
-  assert.equal(progressModel({ pct: 40, basis: 'agents', done: 2, total: 5 }).agentsNote, '(担当数)');
+  assert.equal(progressModel({ pct: 40, basis: 'agents', done: 2, total: 5 }).agentsNote, '(担当数・目安)');
   assert.equal(progressModel({ pct: 40 }).agentsNote, '');
+  assert.equal(progressModel({ pct: 50, basis: 'agents', done: 1, total: 2, soon: true }).tagLine, '50%(目安)・もうすぐ'); // 担当数から出した%は札にも「目安」と出る
+  assert.equal(progressModel({ pct: 50, basis: 'agents', done: 1, total: 2 }).label, '50%(1/2・目安)');
   assert.equal(progressModel(null, { state: 'preparing', workedMin: 3 }).tagLine, '作業中・経過3分');
 });
 

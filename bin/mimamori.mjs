@@ -47,14 +47,14 @@ function openBrowser(url) {
 }
 
 const HELP = `使い方: mimamori [--port 番号] [--no-open] [--demo]
-       mimamori hooks [--user | --project <フォルダ>] [--dry-run] [--yes] [--uninstall]
+       mimamori hooks [--user | --project <フォルダ>] [--dry-run] [--yes] [--uninstall] [--with-approval-gate]
 (git clone したフォルダでは mimamori の代わりに node bin/mimamori.mjs)
   --port N     使うポート(省略時は ${PREFERRED_PORT}、使用中なら空きポート。--demo のときは 4390 から)
   --no-open    ブラウザを自動で開かない
   --demo       架空の台本を流すデモを起動する(Claude Code も設定も不要。保存先は一時フォルダで、終了時に消える)
   --help       この説明
   --version    バージョン
-  hooks        Claude Code に hook を入れる(先に npm i -g mimamori。npx の一時置き場からは入れられません)
+  hooks        Claude Code に hook と利用枠の表示を入れる(npx mimamori hooks --user だけで入ります。npm i -g は不要)
                --user も --project も付けないと、今いるフォルダの .claude/settings.json に絶対パスが入ります。ふだんは --user をお勧めします
 データの保存先: MIMAMORI_HOME(省略時は利用者の設定フォルダ)`;
 

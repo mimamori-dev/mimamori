@@ -17,11 +17,11 @@ const pad = (n) => String(n).padStart(2, '0');
 const fmtT = (t) => { const d = new Date(t); return t == null || Number.isNaN(d.getTime()) ? '' : `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const own = () => isOwnView(document.cookie);
 // 給与の欄: 金額と但し書きを2行に分ける(el は mountExchange の中の部品なので、ここに置く)
-function payEl(cls, avg) {
+function payEl(cls, avg, auto = false) {
   const l = salaryLines(avg);
   if (!l) return null;
   const p = el('p', cls);
-  p.append(el('span', 'xc-pay-a', l[0]), el('span', 'xc-pay-b', l[1]));
+  p.append(el('span', 'xc-pay-a', auto ? `${l[0]}(自動(目安))` : l[0]), el('span', 'xc-pay-b', l[1]));
   return p;
 }
 const STATUS = { working: '作業中', waiting: '確認待ち', done: '完了', idle: '待機' };
@@ -129,7 +129,7 @@ function renderCard() {
   }
   const head = el('div', 'xc-head');
   const ttl = el('div', 'xc-ttl');
-  ttl.append(el('h2', 'xc-title', '部長の通信簿'), el('small', 'xc-sub', '4項目の平均点'));
+  ttl.append(el('h2', 'xc-title', '部長の通信簿'), el('small', 'xc-sub', b.auto ? '自動(目安)・担当の完了と手戻りから' : '4項目の平均点'));
   head.append(ttl);
   const tot = el('span', `xc-total${b.low ? ' low' : ''}`);
   tot.append(el('b', null, fmtScore(b.total)), el('small', null, '点'), el('span', `xc-d ${diffKind(b.totalDiff)}`, fmtDiff(b.totalDiff)));
@@ -141,7 +141,7 @@ function renderCard() {
   const whyOf = (it) => (it.diff !== null && it.diff < 0 ? `${it.label}: 前回 ${fmtScore(it.previous ?? (it.score !== null ? it.score - it.diff : null))}点 → 最新 ${fmtScore(it.score)}点(${fmtDiff(it.diff)})${latestImprove ? `\n最新の評価の「直す点」: ${latestImprove}` : ''}` : null);
   ul.append(...b.items.map((it) => scoreRow(it, true, whyOf(it))));
   const sub = el('p', 'xc-note', b.low || b.items.some((i) => i.low) ? `⚠ は ${LOW_LINE}点未満の項目です` : '各項目は10点満点・差は前回との比べです');
-  const pay = payEl('xc-note xc-pay', b.total);
+  const pay = payEl('xc-note xc-pay', b.total, b.auto);
   card.replaceChildren(head, ul, sub);
   const adj = adjustBox(b.bonus, b.penalty); if (adj) card.append(adj);
   if (pay) card.append(pay);
@@ -460,12 +460,12 @@ function renderPanel() {
     const b = bossCard(ev);
     if (b) {
       const sec = el('section', 'xp-sec');
-      sec.append(el('h3', null, '部長の通信簿'));
+      sec.append(el('h3', null, b.auto ? '部長の通信簿(自動(目安))' : '部長の通信簿'));
       const t = el('p', `xp-big${b.low ? ' low' : ''}`);
       t.append(el('b', null, fmtScore(b.total)), el('small', null, '点 '), el('span', `xc-d ${diffKind(b.totalDiff)}`, fmtDiff(b.totalDiff)));
       if (b.low) t.append(el('span', 'xc-m', ' ⚠ 6点未満'));
       sec.append(t);
-      const pay = payEl('xp-cap xc-pay', b.total); if (pay) sec.append(pay);
+      const pay = payEl('xp-cap xc-pay', b.total, b.auto); if (pay) sec.append(pay);
       const ul = el('ul', 'xc-list'); ul.append(...b.items.map((it) => scoreRow(it))); sec.append(ul);
       const adjB = adjustBox(b.bonus, b.penalty); if (adjB) sec.append(adjB);
       const svg = chart(b.history); if (svg) sec.append(svg);
@@ -475,12 +475,12 @@ function renderPanel() {
     const s = staffScore(ev, m.seat);
     if (s) {
       const sec = el('section', 'xp-sec');
-      sec.append(el('h3', null, '評価'));
+      sec.append(el('h3', null, s.auto ? '評価(自動(目安))' : '評価'));
       const t = el('p', `xp-big${s.low ? ' low' : ''}`);
       t.append(el('b', null, fmtScore(s.total)), el('small', null, '点 '), el('span', `xc-d ${diffKind(s.diff)}`, fmtDiff(s.diff)));
       if (s.low) t.append(el('span', 'xc-m', ' ⚠ 6点未満'));
       sec.append(t);
-      const pay = payEl('xp-cap xc-pay', s.total); if (pay) sec.append(pay);
+      const pay = payEl('xp-cap xc-pay', s.total, s.auto); if (pay) sec.append(pay);
       const pts = [];
       if (s.prevTotal !== null) pts.push({ total: s.prevTotal });
       pts.push({ total: s.total });

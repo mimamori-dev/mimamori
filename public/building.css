@@ -348,6 +348,10 @@ body.view-floor .rc-demo { top: var(--bar-h); }
 @media (max-width: 760px) {
   body.view-floor .bb-floor:not([hidden]) { display: block; order: 3; flex: 1 1 100%; min-width: 0; font-size: 14px; font-weight: bold; line-height: 1.3; padding: 0 2px 2px; overflow-wrap: anywhere; }
   body.view-floor .attn, body.view-floor .rc-demo { top: var(--bar-real, var(--bar-h)); }
+  body.view-floor .pcband { top: var(--bar-real, var(--bar-h)); }
+  :root.has-attn body.view-floor .pcband { top: calc(var(--bar-real, var(--bar-h)) + 44px); }
+  :root.in-floor.has-pc { --attn-h: calc(var(--bar-real, var(--bar-h)) + var(--pc-h, 44px)); }
+  :root.in-floor.has-pc.has-attn { --attn-h: calc(var(--bar-real, var(--bar-h)) + var(--pc-h, 44px) + 44px); }
   :root.in-floor { --attn-h: var(--bar-real, var(--bar-h)); }
   :root.in-floor.has-attn { --attn-h: calc(var(--bar-real, var(--bar-h)) + 44px); }
   #decision, #waitbar { scroll-margin-top: calc(var(--bar-real, var(--bar-h)) + 44px + 12px); }
@@ -396,3 +400,14 @@ body.view-floor .rc-demo { top: var(--bar-h); }
 .bs-dup[hidden] { display: none; }
 /* 最初のデータが届くまでの表示(紺一色の空白にしない) */
 .bld-loading { margin: 0; padding-top: 30vh; text-align: center; font-size: 16px; font-weight: bold; color: #eef2ff; letter-spacing: 0.06em; }
+
+/* PC作業中(書き出し中)の窓の印。building.js の paintTile が .pc-run / .pc-stale を付ける。固定の絵と語だけ */
+.fl-pc { display: none; font-size: 12px; font-weight: bold; line-height: 1.3; padding: 1px 7px; border-radius: 9px; background: #2f80d8; color: #fff; white-space: nowrap; }
+.pc-run .fl-pc, .pc-stale .fl-pc { display: inline-block; }
+.pc-stale .fl-pc { background: #b9801c; }
+.pc-run .win.pc, .pc-stale .win.pc { box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.85), 0 0 12px #2f80d8; background: radial-gradient(ellipse at 50% 30%, #d8ecff 0%, #5aa6f0 60%, #2c6fc0 100%); }
+.pc-run .win.pc { animation: pc-glow 1.4s ease-in-out infinite alternate; }
+.pc-stale .win.pc { box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.85), 0 0 10px #c98a1c; background: radial-gradient(ellipse at 50% 30%, #fff0cc 0%, #e0aa44 60%, #a8741a 100%); }
+.win.pc::after { content: "\1F3AC"; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 18px; line-height: 1; z-index: 2; text-shadow: 0 0 3px #fff; }
+@keyframes pc-glow { from { filter: brightness(0.95); } to { filter: brightness(1.2); } }
+@media (prefers-reduced-motion: reduce) { .pc-run .win.pc { animation: none; } }

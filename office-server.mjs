@@ -28,6 +28,7 @@ import { sanitizeEvent } from './lib/guard.mjs';
 import { createRedactor, nameCheckTerms, redactText, clipRedacted } from './lib/redact.mjs';
 import { readEvaluations, latestByTarget, bossReport, reviewSummary, reviewTargets, reviewerLabel } from './lib/evaluations.mjs';
 import { cachedReader, readTailscale, tailscaleView } from './lib/tailscale.mjs';
+import { createPcJobsReader } from './lib/pc-jobs.mjs';
 import { readMeetings, toOwnView as meetingsOwnView } from './lib/meetings.mjs';
 import { createRefs, maskTree, maskBrowse } from './lib/view-mask.mjs';
 import { publicMessage, publicJson, publicEstimate, createViewPolicy, toolKindOf } from './lib/public-view.mjs';
@@ -89,7 +90,7 @@ const cookieOf = (req, name) => {
 // 「投稿済みにする」から掲示板のカードが自動で消えるまでの猶予(この間は「未投稿に戻す」で取り消せる)
 export const SNS_POSTED_GRACE_MS = 3 * 60 * 1000;
 
-export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(os.homedir(), '.claude', 'projects'), now = Date.now, waitMaxSec = 30, assignBubbleMs = 2500, treeRoot = PROJECT_ROOT, commands = null, commandTimeoutMs = 30_000, decisionGraceMs = 5000, deliverableGraceMs = 5000, snsPostedGraceMs = SNS_POSTED_GRACE_MS, openMinIntervalMs = 1000, opener = openWithDefaultApp, revealer = revealInFolder, projectsDir = process.env.OFFICE_PROJECTS_DIR ? path.resolve(process.env.OFFICE_PROJECTS_DIR) : path.join(here, 'projects'), narrowTranscripts = false, snsFile = path.join(DATA_DIR, 'sns-queue.json'), estimatesFile = path.join(DATA_DIR, 'estimates.jsonl'), rootsFile = treeRoot === PROJECT_ROOT ? path.join(DATA_DIR, 'project-roots.json') : null, remoteAllowed = isRemoteEnabled(), extDir = process.env.OFFICE_EXT_DIR || null, voicevoxUrl = 'http://127.0.0.1:50021', voicevoxLauncher = null, ttsTimeoutMs = 30_000, approvalConfigFile = process.env.OFFICE_APPROVAL_CONFIG || path.join(DATA_DIR, 'approval-config.json'), approvalLogFile = path.join(DATA_DIR, 'approvals.jsonl'), approvalTtlMs = 10 * 60 * 1000, approvalGraceMs = 5000, dataDir = null, remoteDir = null, remoteFindIp = findTailscaleIp, tailscaleReader = readTailscale, remoteListenPort = undefined, timers = { setTimeout, clearTimeout, setInterval, clearInterval }, strictFloors = false, demo = false, evalCheckMs = 5000, meetCheckMs = 30_000, maskNames = process.env.OFFICE_MASK_NAMES === '1', showFolderName = process.env.OFFICE_SHOW_FOLDER === '1', showTodayLeft = ['1', 'true'].includes(String(process.env.OFFICE_SHOW_TODAY_LEFT ?? '').trim().toLowerCase()), userAgentsDir = null } = {}) {
+export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(os.homedir(), '.claude', 'projects'), now = Date.now, waitMaxSec = 30, assignBubbleMs = 2500, treeRoot = PROJECT_ROOT, commands = null, commandTimeoutMs = 30_000, decisionGraceMs = 5000, deliverableGraceMs = 5000, snsPostedGraceMs = SNS_POSTED_GRACE_MS, openMinIntervalMs = 1000, opener = openWithDefaultApp, revealer = revealInFolder, projectsDir = process.env.OFFICE_PROJECTS_DIR ? path.resolve(process.env.OFFICE_PROJECTS_DIR) : path.join(here, 'projects'), narrowTranscripts = false, snsFile = path.join(DATA_DIR, 'sns-queue.json'), estimatesFile = path.join(DATA_DIR, 'estimates.jsonl'), rootsFile = treeRoot === PROJECT_ROOT ? path.join(DATA_DIR, 'project-roots.json') : null, remoteAllowed = isRemoteEnabled(), extDir = process.env.OFFICE_EXT_DIR || null, voicevoxUrl = 'http://127.0.0.1:50021', voicevoxLauncher = null, ttsTimeoutMs = 30_000, approvalConfigFile = process.env.OFFICE_APPROVAL_CONFIG || path.join(DATA_DIR, 'approval-config.json'), approvalLogFile = path.join(DATA_DIR, 'approvals.jsonl'), approvalTtlMs = 10 * 60 * 1000, approvalGraceMs = 5000, dataDir = null, remoteDir = null, remoteFindIp = findTailscaleIp, tailscaleReader = readTailscale, remoteListenPort = undefined, timers = { setTimeout, clearTimeout, setInterval, clearInterval }, strictFloors = false, demo = false, evalCheckMs = 5000, meetCheckMs = 30_000, pcJobsCheckMs = 15_000, maskNames = process.env.OFFICE_MASK_NAMES === '1', showFolderName = process.env.OFFICE_SHOW_FOLDER === '1', showTodayLeft = ['1', 'true'].includes(String(process.env.OFFICE_SHOW_TODAY_LEFT ?? '').trim().toLowerCase()), userAgentsDir = null } = {}) {
   try { assertPortAllowed({ port }); } catch (e) { return Promise.reject(e); } // 4317 はライブ専用(予約された PC で OFFICE_LIVE=1 が無ければ拒否)
   configureBossOverride(dataDir); // 部長の上書き(data/bucho-override.json)の置き場。名簿を組む前に決める
   const pricing = readJson('pricing.json');
@@ -625,7 +626,20 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
     }
   }, 3000);
   meetTick.unref?.();
-  const floorCtx = { etaFile: dataDir ? path.join(dataDir, 'eta-history.json') : null, accountQuota, evaluationsOf, meetingsOf, pricing, allowedRoot, estimatesFile, now, waitMaxSec, narrowTranscripts, clients, send, outRedactor, exportRedact, exportSecrets, snsFile, snsPostedGraceMs, openMinIntervalMs, decisionGraceMs, deliverableGraceMs, assignBubbleMs, opener, revealer, approvalOn, approvals, getRemote: () => remote, remoteView, readSmallJson, json, crossSite, isOwn, showFolderName, showTodayLeft: showTodayLeft === true, userAgentsDir, timers,
+  // ---- PC作業中(<フロアのルート>/.ai_office/pc_jobs.json)。階ごとの root だけ読む。読み方・安全の条件は lib/pc-jobs.mjs ----
+  const pcJobsOf = createPcJobsReader({ now, clean: evalText, checkMs: pcJobsCheckMs });
+  const pcSigs = new Map(); // 階の id -> 前回の中身(変わったとき・止まっているかもに変わったときに画面へ送る)
+  const pcTick = timers.setInterval(() => {
+    for (const f of projects.values()) {
+      if (typeof f.info?.root !== 'string' || !f.info.root) continue;
+      const sig = typeof f.pcSig === 'function' ? f.pcSig() : JSON.stringify(pcJobsOf(f.info)); // 手書きの一覧に hook から作った分も含めて見る
+      const prev = pcSigs.get(f.info.id);
+      pcSigs.set(f.info.id, sig);
+      if (prev !== undefined && prev !== sig) { f.pushSnapshot(); scheduleBuildingPush(); } // ビルの窓の印(pc)も同じ変化で更新する
+    }
+  }, Math.max(20, pcJobsCheckMs));
+  pcTick.unref?.();
+  const floorCtx = { etaFile: dataDir ? path.join(dataDir, 'eta-history.json') : null, accountQuota, evaluationsOf, meetingsOf, pcJobsOf, pricing, allowedRoot, estimatesFile, now, waitMaxSec, narrowTranscripts, clients, send, outRedactor, exportRedact, exportSecrets, snsFile, snsPostedGraceMs, openMinIntervalMs, decisionGraceMs, deliverableGraceMs, assignBubbleMs, opener, revealer, approvalOn, approvals, getRemote: () => remote, remoteView, readSmallJson, json, crossSite, isOwn, showFolderName, showTodayLeft: showTodayLeft === true, userAgentsDir, timers,
     onChange: () => scheduleBuildingPush(),
     onActivity: (id, a) => tracker.record(id, { toolKind: a.kind === 'tool' ? toolKindOf(a.toolName) : null, alert: a.alert }) };
   const makeProject = (info) => createFloor(floorCtx, info);
@@ -1083,6 +1097,7 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
           for (const proj of projects.values()) proj.close();
           timers.clearInterval(buildingTick);
           timers.clearInterval(meetTick);
+          timers.clearInterval(pcTick);
           if (buildingTimer) timers.clearTimeout(buildingTimer);
           for (const c of buildingClients.keys()) c.end();
           buildingClients.clear();

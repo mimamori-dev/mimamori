@@ -690,6 +690,10 @@ html[data-theme="sunset"] body { background: linear-gradient(160deg, #ffe9d8 0%,
 :root.in-floor { --attn-h: var(--bar-h, 0px); }
 :root.in-floor.has-attn { --attn-h: calc(var(--bar-h, 0px) + 44px); }
 .in-floor .attn { top: var(--bar-h, 0px); }
+:root.in-floor.has-pc { --attn-h: calc(var(--bar-h, 0px) + var(--pc-h, 44px)); }
+:root.in-floor.has-pc.has-attn { --attn-h: calc(var(--bar-h, 0px) + var(--pc-h, 44px) + 44px); }
+.in-floor .pcband { top: var(--bar-h, 0px); }
+.in-floor.has-attn .pcband { top: calc(var(--bar-h, 0px) + 44px); }
 .floor-root > #back-building {
   position: fixed; z-index: 40; left: var(--gap); top: calc(var(--gap) + var(--attn-h, 0px));
   height: 34px; padding: 0 14px; border: 1.5px solid #8c78d0; border-radius: 17px; background: rgba(255, 255, 255, 0.94); color: #4b3a86;

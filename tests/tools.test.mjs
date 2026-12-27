@@ -22,7 +22,8 @@ test('install-hooks: 既存の hook を壊さず追加し、2回目は重複さ�
   const orig = { statusLine: { type: 'command', command: 'x' }, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'other' }] }], PostToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'y' }] }] } };
   const a = addHooks(orig, cmd);
   assert.equal(a.added.length, EVENTS.length);
-  assert.deepEqual(a.settings.hooks.PostToolUse, orig.hooks.PostToolUse);
+  assert.deepEqual(a.settings.hooks.PostToolUse[0], orig.hooks.PostToolUse[0]); // 既存の PostToolUse はそのまま先頭に残り、こちらの分が後ろに足される
+  assert.equal(a.settings.hooks.PostToolUse.length, 2);
   assert.equal(a.settings.hooks.Stop.length, 2);
   assert.equal(a.settings.hooks.Stop[0].hooks[0].command, 'other');
   assert.deepEqual(a.settings.statusLine, orig.statusLine);
