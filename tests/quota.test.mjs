@@ -139,7 +139,9 @@ test('本番と同じ strict の起動で、statusLine の入力から送った�
     assert.equal(bar.quota?.sevenDay?.pct, 64);
     const log = fs.readFileSync(path.join(data, 'logs', 'statusline.log'), 'utf8');
     assert.match(log, /^\S+Z sent http=204 reason=ok keys=session_id,transcript_path,cwd,model,workspace,rate_limits\n$/);
-    for (const bad of [base, cwd, transcript, 'sess-q', '37', '64', String(r5), os.userInfo().username]) assert.ok(!log.includes(bad), `記録に値が入らない: ${bad === os.userInfo().username ? '(ユーザー名)' : bad}`);
+    // 行頭の時刻(例 12:37:41)に短い数字が偶然含まれるので、値の漏えい検査は時刻を除いた残りで行う
+    const logBody = log.replace(/^\S+Z /, '');
+    for (const bad of [base, cwd, transcript, 'sess-q', '37', '64', String(r5), os.userInfo().username]) assert.ok(!logBody.includes(bad), `記録に値が入らない: ${bad === os.userInfo().username ? '(ユーザー名)' : bad}`);
     // cwd が無くても workspace.current_dir で送れる
     const { cwd: _c, transcript_path: _t, ...ws } = input;
     const r2 = await runScript(JSON.stringify({ ...ws, rate_limits: { five_hour: { used_percentage: 52, resets_at: r5 } } }), s.port, { data });
