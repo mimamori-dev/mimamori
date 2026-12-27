@@ -7,6 +7,7 @@ import { THEMES, COMPANY_THEME_IDS, applyTheme } from '../lib/themes.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
+import { isMain } from '../lib/is-main.mjs';
 export function createProject(id, projectsDir = path.join(here, '..', 'projects'), { theme } = {}) {
   if (theme != null && !COMPANY_THEME_IDS.includes(theme)) throw new Error(`--theme は ${COMPANY_THEME_IDS.join(' / ')} のどれかにしてください`);
   if (typeof id !== 'string' || !ID_RE.test(id)) throw new Error('id は小文字英字で始まり、小文字英数字・_・- のみ、32文字以内にしてください(例: my-app)');
@@ -27,7 +28,7 @@ export function createProject(id, projectsDir = path.join(here, '..', 'projects'
 const HELP = `使い方: node tools/new-project.mjs <id> [--theme <id>]
 --theme: 会社の見立て。${COMPANY_THEME_IDS.map((t) => `${t}(${THEMES[t].company})`).join(' / ')}`;
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   try {
     const args = process.argv.slice(2);
     if (args.includes('--help') || args.includes('-h')) { console.log(HELP); } else {

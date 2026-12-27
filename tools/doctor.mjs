@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadProjects } from '../lib/projects.mjs';
 import { hookCommand, installedEvents, settingsPath, EVENTS } from './install-hooks.mjs';
+import { isMain } from '../lib/is-main.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -67,7 +68,7 @@ export async function runDoctor({ projectDir = process.cwd(), env = process.env,
   return { text: maskHome(lines.join('\n'), home), ng };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const i = process.argv.indexOf('--project');
   runDoctor({ projectDir: i > 0 ? process.argv[i + 1] : process.cwd() }).then((r) => { console.log(r.text); process.exitCode = r.ng ? 1 : 0; });
 }

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { redactPaths } from '../lib/redact.mjs'; // 画面録画・スクリーンショットにユーザー名入りのパスを出さない
 import { isNpxCache } from '../lib/install-info.mjs'; // npx の一時置き場を指す hook は切れるので、永続の写しを指させる
 import { runtimeRoot, runtimeDir, listRuntimeFiles, listRuntimeDeps, copyRuntime, readPackage } from '../lib/runtime-copy.mjs';
+import { isMain } from '../lib/is-main.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const HOOK_SCRIPT = path.resolve(here, '..', 'office-hook.mjs');
@@ -258,6 +259,6 @@ export async function main(argv, pkgRoot = path.resolve(here, '..'), ctx = {}) {
   return 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   main(process.argv.slice(2)).then((c) => { process.exitCode = c; }, (e) => { console.error(e.message); process.exitCode = 1; });
 }

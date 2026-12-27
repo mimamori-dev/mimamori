@@ -6,11 +6,13 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { addHooks, removeHooks, makeOwn, hookCommand, EVENTS, main as hooksMain } from '../tools/install-hooks.mjs';
 import { listRuntimeFiles, listRuntimeDeps, DEP_FILES } from '../lib/runtime-copy.mjs';
 import { isInstalledPackage, resolvePort } from '../lib/install-info.mjs';
 import { isRecordablePostTool } from '../lib/hook-payload.mjs';
+import { isMain } from '../lib/is-main.mjs';
+import net from 'node:net';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mimamori-hrt-'));
@@ -250,6 +252,22 @@ test('依存の写し: 大きすぎる(6MB 超)・リンクのときは断る', 
   assert.throws(() => listRuntimeDeps(d2), /通常のファイル/);
 });
 
+function freePort() {
+  return new Promise((resolve, reject) => { const s = net.createServer(); s.on('error', reject); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+}
+
+test('直接実行の判定は、シンボリックリンク経由(macOS の /var → /private/var など)でも成り立つ', (t) => {
+  const real = fs.mkdtempSync(path.join(os.tmpdir(), 'mimamori-ism-'));
+  const file = path.join(real, 'x.mjs'); fs.writeFileSync(file, '');
+  const link = path.join(tmp(), 'lnk');
+  try { fs.symlinkSync(real, link, process.platform === 'win32' ? 'junction' : 'dir'); } catch { t.skip('この環境ではリンクを作れない'); return; }
+  const meta = pathToFileURL(fs.realpathSync(file)).href; // Node が解決した後の import.meta.url
+  assert.equal(isMain(meta, path.join(link, 'x.mjs')), true);
+  assert.equal(isMain(meta, file), true);
+  assert.equal(isMain(meta, path.join(real, 'y.mjs')), false);
+  assert.equal(isMain(meta, undefined), false);
+});
+
 test('実物: 本体の写し(依存つき)から実際にサーバーが起動し、/health が ok になる(別ポート・隔離)', async () => {
   const cfg = path.join(tmp(), 'cfg'); const home = tmp();
   const r = await quiet(() => hooksMain(['--user', '--yes'], realNpxLikePkg(), { env: { MIMAMORI_HOME: cfg }, home }));
@@ -257,10 +275,10 @@ test('実物: 本体の写し(依存つき)から実際にサーバーが起動�
   const dest = path.join(cfg, 'runtime', JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version);
   assert.ok(fs.existsSync(path.join(dest, 'node_modules', 'three', 'build', 'three.module.js')));
   assert.ok(!fs.existsSync(path.join(dest, 'node_modules', 'three', 'build', 'three.webgpu.js'))); // 必要最小限だけ
-  const port = 4000 + Math.floor(Math.random() * 3000) + 1000;
+  const port = await freePort(); // 乱数ポートは他と衝突しうる。OS に空きを選ばせる
   const env = { ...process.env, OFFICE_PORT: String(port), OFFICE_NO_BROWSER: '1', MIMAMORI_HOME: cfg, OFFICE_DATA_DIR: path.join(tmp(), 'data') };
   const c = spawn(process.execPath, [path.join(dest, 'office-server.mjs')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-  let err = ''; c.stderr.on('data', (b) => { err += b; });
+  let err = ''; c.stderr.on('data', (b) => { err += b; }); c.stdout.on('data', (b) => { err += b; });
   let exited = null; c.on('exit', (code) => { exited = code; });
   try {
     let body = null;
@@ -268,7 +286,7 @@ test('実物: 本体の写し(依存つき)から実際にサーバーが起動�
       body = await new Promise((resolve) => { http.get({ host: '127.0.0.1', port, path: '/health' }, (res) => { let t = ''; res.on('data', (x) => { t += x; }); res.on('end', () => resolve(res.statusCode === 200 ? t : null)); }).on('error', () => resolve(null)); });
       if (body === null) await new Promise((x) => setTimeout(x, 250));
     }
-    assert.equal(exited, null, `サーバーが終了した: ${err.slice(0, 300)}`);
+    assert.equal(exited, null, `サーバーが終了した(出力の末尾): ${err.slice(-500)}`);
     assert.match(String(body), /ok/);
     // 画面が使う three も写しから配られる
     const code = await new Promise((resolve) => { http.get({ host: '127.0.0.1', port, path: '/vendor/three/three.module.js' }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', () => resolve(0)); });

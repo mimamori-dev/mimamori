@@ -38,6 +38,7 @@ import { createTts, TTS_TEXT_MAX, TTS_BODY_MAX } from './lib/tts.mjs';
 import { createVoicevoxLauncher } from './lib/voicevox-launcher.mjs';
 import { assertPortAllowed } from './lib/port-guard.mjs';
 import { isRemoteEnabled, startRemoteWatcher, findTailscaleIp } from './lib/remote-config.mjs';
+import { isMain } from './lib/is-main.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const readJson = (f) => JSON.parse(fs.readFileSync(path.join(here, f), 'utf8'));
@@ -1115,7 +1116,7 @@ export function startServer({ port, host = '127.0.0.1', allowedRoot = path.join(
   }));
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const port = Number(process.env.OFFICE_PORT ?? 4317);
   // 3D 表示に使う three が無いと画面が真っ白になる。起動前に案内して止める
   if (!fs.existsSync(THREE_DIR)) {
